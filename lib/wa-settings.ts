@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { ensureOnce, getPool } from "@/lib/db";
 
 export type WaSettings = {
   fonnteToken: string;
@@ -6,18 +6,9 @@ export type WaSettings = {
   autoNotify: boolean;
 };
 
-let pool: Pool | null = null;
-
-function getPool() {
-  if (!pool) {
-    if (!process.env.DB_URL) throw new Error("DB_URL belum diset");
-    pool = new Pool({ connectionString: process.env.DB_URL });
-  }
-  return pool;
-}
-
-async function ensureSchema() {
-  await getPool().query(`
+function ensureSchema() {
+  return ensureOnce("wa_settings", async (pool) => {
+    await pool.query(`
     CREATE TABLE IF NOT EXISTS wa_settings (
       id INTEGER PRIMARY KEY DEFAULT 1,
       fonnte_token TEXT NOT NULL DEFAULT '',
@@ -27,6 +18,7 @@ async function ensureSchema() {
       CONSTRAINT single_wa_settings_row CHECK (id = 1)
     )
   `);
+  });
 }
 
 export async function getWaSettings(): Promise<WaSettings | null> {

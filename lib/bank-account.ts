@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { ensureOnce, getPool } from "@/lib/db";
 
 export type BankAccount = {
   bankName: string;
@@ -7,19 +7,9 @@ export type BankAccount = {
   updatedAt?: string;
 };
 
-let pool: Pool | null = null;
-
-function getPool() {
-  if (!pool) {
-    if (!process.env.DB_URL) throw new Error("DB_URL belum diset");
-    pool = new Pool({ connectionString: process.env.DB_URL });
-  }
-
-  return pool;
-}
-
-export async function ensureBankAccountSchema() {
-  await getPool().query(`
+export function ensureBankAccountSchema() {
+  return ensureOnce("bank_account", async (pool) => {
+    await pool.query(`
     CREATE TABLE IF NOT EXISTS bank_account_settings (
       id INTEGER PRIMARY KEY DEFAULT 1,
       bank_name TEXT NOT NULL DEFAULT '',
@@ -29,6 +19,7 @@ export async function ensureBankAccountSchema() {
       CONSTRAINT single_bank_account_row CHECK (id = 1)
     )
   `);
+  });
 }
 
 export async function getBankAccount(): Promise<BankAccount | null> {

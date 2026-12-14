@@ -28,7 +28,16 @@ export const metadata: Metadata = {
       "Catering kambing guling live cooking di villa, resort, dan rumah area Sentul Bogor. Daging muda empuk, bumbu rempah meresap, gratis lontong & sop kambing.",
     url: "https://sentultrip.id/kambing-guling",
     type: "website",
+    siteName: "SentulTrip",
+    locale: "id_ID",
     images: [{ url: "/food/exclusive.jpeg", alt: "Paket Kambing Guling Sentul Bogor" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Paket Kambing Guling Sentul Bogor — Empuk, Gurih & Tanpa Bau Prengus",
+    description:
+      "Catering kambing guling live cooking di villa, resort, dan rumah area Sentul Bogor. Daging muda empuk, bumbu rempah meresap, gratis lontong & sop kambing.",
+    images: ["/food/exclusive.jpeg"],
   },
 };
 
@@ -201,11 +210,6 @@ export default function KambingGulingPage() {
       highPrice: "3500000",
       offerCount: "3",
     },
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: "5.0",
-      reviewCount: "120",
-    },
   };
 
   return (
@@ -285,7 +289,7 @@ export default function KambingGulingPage() {
                   sizes="(max-width: 768px) 100vw, 420px"
                 />
                 <div className="kg-hero-img-badge">
-                  <span>⭐ Rating 5.0 · Saung Citra</span>
+                  <span>🔥 Saung Citra × SentulTrip</span>
                 </div>
               </div>
               <div className="kg-hero-img-caption">

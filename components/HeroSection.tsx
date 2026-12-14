@@ -20,7 +20,7 @@ const featuredDestinations = [
 const stats = [
   { value: "1.200+", label: "Wisatawan" },
   { value: "14", label: "Destinasi Curug & Trek" },
-  { value: "5.0 ★", label: "Rating Google" },
+  { value: "4.8 ★", label: "Rating Google" },
   { value: "10+", label: "Tahun Pengalaman" },
 ];
 
@@ -34,7 +34,7 @@ export default function HeroSection() {
           <div className="hero-trust-badge">
             <span className="hero-stars">★★★★★</span>
             <span className="hero-trust-text">
-              <strong>5.0 di Google Reviews</strong> · 1.200+ Wisatawan
+              <strong>4.8 dari 8 ulasan Google</strong> · 1.200+ Wisatawan
             </span>
           </div>
 

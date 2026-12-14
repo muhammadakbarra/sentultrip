@@ -13,6 +13,23 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://sentultrip.id/blog",
   },
+  openGraph: {
+    title: "Blog — SentulTrip",
+    description:
+      "Panduan trekking, offroad, dan destinasi Sentul Bogor berdasarkan riset lapangan tim SentulTrip: rute, harga, dan tips keselamatan.",
+    url: "https://sentultrip.id/blog",
+    siteName: "SentulTrip",
+    locale: "id_ID",
+    type: "website",
+    images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "Blog SentulTrip — Panduan Wisata Sentul Bogor" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Blog — SentulTrip",
+    description:
+      "Panduan trekking, offroad, dan destinasi Sentul Bogor berdasarkan riset lapangan tim SentulTrip: rute, harga, dan tips keselamatan.",
+    images: ["/og-image.png"],
+  },
 };
 
 function formatDate(iso: string) {

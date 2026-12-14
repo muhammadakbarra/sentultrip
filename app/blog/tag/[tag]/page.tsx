@@ -30,11 +30,27 @@ export async function generateMetadata({
 
   const title = `Topik: ${label} — Blog SentulTrip`;
   const url = `https://sentultrip.id/blog/tag/${tag}`;
+  const description = `Kumpulan artikel bertopik ${label} seputar wisata trekking, offroad, dan destinasi di Sentul, Bogor.`;
 
   return {
     title,
-    description: `Kumpulan artikel bertopik ${label} seputar wisata trekking, offroad, dan destinasi di Sentul, Bogor.`,
+    description,
     alternates: { canonical: url },
+    openGraph: {
+      title,
+      description,
+      url,
+      siteName: "SentulTrip",
+      locale: "id_ID",
+      type: "website",
+      images: [{ url: "/og-image.png", width: 1200, height: 630, alt: title }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: ["/og-image.png"],
+    },
   };
 }
 

@@ -8,6 +8,7 @@ import { getPackageDetail, getAllSlugs } from "@/data/packageDetails";
 import BookingFlow from "@/components/BookingFlow";
 import { PackageCard } from "@/components/PackagesSection";
 import packages from "@/data/packages";
+import blogPosts from "@/data/blogPosts";
 import { waLink } from "@/lib/whatsapp";
 import {
   ClockIcon,
@@ -120,13 +121,79 @@ export default async function PackageDetailPage({
     { icon: MapPinIcon, label: "Lokasi Start", value: detail.locationArea },
   ];
 
+  const priceUnit =
+    currentPkg?.priceUnit ?? (detail.slug.startsWith("offroad") ? "jeep" : "orang");
+  const pageUrl = `https://sentultrip.id/paket/${detail.slug}`;
+  const absUrl = (path: string) => encodeURI(`https://sentultrip.id${path}`);
+
+  // Artikel terkait: utamakan artikel yang menautkan paket ini secara langsung,
+  // lalu artikel rekomendasi yang membahas paket ini.
+  const directPosts = blogPosts.filter((post) => post.relatedPackageSlugs?.includes(detail.slug));
+  const showcasePosts = blogPosts.filter(
+    (post) =>
+      !directPosts.includes(post) && post.packageShowcase?.some((item) => item.slug === detail.slug)
+  );
+  const relatedPosts = [...directPosts, ...showcasePosts].slice(0, 3);
+
+  const tripJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "TouristTrip",
+    name: detail.name,
+    description: detail.shortDescription,
+    url: pageUrl,
+    image: detail.photos.slice(0, 5).map(absUrl),
+    touristType: detail.suitableFor,
+    provider: {
+      "@type": "Organization",
+      name: "SentulTrip",
+      url: "https://sentultrip.id",
+      telephone: "+62 857-7577-7430",
+    },
+    offers: {
+      "@type": "Offer",
+      price: detail.price,
+      priceCurrency: "IDR",
+      availability: "https://schema.org/InStock",
+      url: pageUrl,
+      description:
+        priceUnit === "jeep"
+          ? "Harga per jeep, maksimal 4 orang per jeep."
+          : "Harga per orang, minimal 3 orang dewasa per booking.",
+      priceSpecification: {
+        "@type": "UnitPriceSpecification",
+        price: detail.price,
+        priceCurrency: "IDR",
+        unitText: priceUnit === "jeep" ? "per jeep" : "per orang",
+      },
+    },
+  };
+
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Beranda", item: "https://sentultrip.id" },
+      { "@type": "ListItem", position: 2, name: "Paket Wisata", item: "https://sentultrip.id/#paket" },
+      { "@type": "ListItem", position: 3, name: detail.name, item: pageUrl },
+    ],
+  };
+
+  const toJsonLd = (data: object) => JSON.stringify(data).replace(/</g, "\\u003c");
+
   const waAskUrl = waLink(
     `Halo SentulTrip, saya tertarik dengan paket "${detail.name}". Bisa tanya ketersediaan jadwalnya?`
   );
 
   return (
     <>
-      <link rel="preload" as="image" href={detail.photos[0]} fetchPriority="high" />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: toJsonLd(tripJsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: toJsonLd(breadcrumbJsonLd) }}
+      />
       <Navbar />
 
       <main className="pkg-detail-page">
@@ -148,7 +215,7 @@ export default async function PackageDetailPage({
               <span className="pkg-category-pill">
                 {detail.slug.includes("offroad") ? "Offroad Jeep" : "Trekking Sentul"}
               </span>
-              <span className="pkg-rating-tag">⭐ 4.9 (50+ Ulasan Terverifikasi)</span>
+              <span className="pkg-rating-tag">⭐ 4.8 (8 ulasan Google)</span>
               <span className="pkg-location-tag">📍 Sentul, Bogor</span>
             </div>
 
@@ -302,7 +369,7 @@ export default async function PackageDetailPage({
                   <div className="pkg-price-row">
                     {marketPrice && <s className="pkg-market-price">{marketPrice}</s>}
                     <strong className="pkg-actual-price">{price}</strong>
-                    <span className="pkg-unit-label">/ orang</span>
+                    <span className="pkg-unit-label">/ {priceUnit}</span>
                   </div>
                   {marketPrice && (
                     <span className="pkg-promo-tag">✓ Harga Promo Spesial Booking Online</span>
@@ -362,6 +429,27 @@ export default async function PackageDetailPage({
             </aside>
           </div>
 
+          {/* Artikel Terkait */}
+          {relatedPosts.length > 0 && (
+            <section className="pkg-related-section pkg-articles-section">
+              <div className="pkg-related-header">
+                <h2>Artikel Terkait</h2>
+                <Link href="/blog">Semua Artikel &rarr;</Link>
+              </div>
+              <ul className="pkg-articles-list">
+                {relatedPosts.map((post) => (
+                  <li key={post.slug}>
+                    <Link href={`/blog/${post.slug}`} className="pkg-article-link">
+                      <span className="pkg-article-cat">{post.category}</span>
+                      <strong>{post.title}</strong>
+                      <span className="pkg-article-meta">{post.readTime}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {/* Related Packages */}
           {relatedPackages.length > 0 && (
             <section className="pkg-related-section">
@@ -385,7 +473,7 @@ export default async function PackageDetailPage({
           {marketPrice && <s className="pkg-mobile-market">{marketPrice}</s>}
           <div className="pkg-mobile-price">
             <strong>{price}</strong>
-            <small>/orang</small>
+            <small>/{priceUnit}</small>
           </div>
         </div>
         <div className="pkg-mobile-btn-wrap">
@@ -904,6 +992,32 @@ export default async function PackageDetailPage({
           flex-direction: column;
           gap: 10px;
         }
+        .availability-btn {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+          min-height: 50px;
+          padding: 14px 20px;
+          border: none;
+          border-radius: 10px;
+          background: #166534;
+          color: #ffffff;
+          font: inherit;
+          font-size: 15.5px;
+          font-weight: 800;
+          cursor: pointer;
+          box-shadow: 0 6px 16px rgba(22, 101, 52, 0.25);
+          transition: background 0.15s, transform 0.15s;
+        }
+        .availability-btn:hover {
+          background: #14532d;
+          transform: translateY(-1px);
+        }
+        .availability-btn:focus-visible {
+          outline: 3px solid #86efac;
+          outline-offset: 2px;
+        }
         .pkg-wa-ask-btn {
           display: flex;
           align-items: center;
@@ -965,6 +1079,51 @@ export default async function PackageDetailPage({
           gap: 18px;
         }
 
+        /* Artikel terkait */
+        .pkg-articles-section {
+          margin-bottom: 32px;
+        }
+        .pkg-articles-list {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 14px;
+        }
+        .pkg-article-link {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          height: 100%;
+          padding: 16px 18px;
+          border: 1px solid var(--color-border);
+          border-radius: 12px;
+          color: #111827;
+          text-decoration: none;
+          transition: border-color 0.2s;
+        }
+        .pkg-article-link:hover {
+          border-color: var(--color-green-primary);
+        }
+        .pkg-article-link strong {
+          font-size: 14.5px;
+          font-weight: 700;
+          line-height: 1.4;
+        }
+        .pkg-article-cat {
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+          color: var(--color-green-primary);
+        }
+        .pkg-article-meta {
+          font-size: 12px;
+          color: #6b7280;
+          margin-top: auto;
+        }
+
         /* Mobile bottom floating bar */
         .pkg-mobile-bottom-bar {
           display: none;
@@ -981,7 +1140,8 @@ export default async function PackageDetailPage({
           .pkg-sidebar-col {
             display: none;
           }
-          .pkg-related-grid {
+          .pkg-related-grid,
+          .pkg-articles-list {
             grid-template-columns: 1fr 1fr;
           }
           .pkg-mobile-bottom-bar {
@@ -1025,6 +1185,9 @@ export default async function PackageDetailPage({
             color: #d1d5db;
           }
           .pkg-mobile-btn-wrap .availability-btn {
+            width: auto;
+            min-height: 42px;
+            box-shadow: none;
             padding: 10px 18px;
             font-size: 13.5px;
             background: #22c55e;
@@ -1046,7 +1209,8 @@ export default async function PackageDetailPage({
           }
           .pkg-inclusions-grid,
           .pkg-advice-grid,
-          .pkg-related-grid {
+          .pkg-related-grid,
+          .pkg-articles-list {
             grid-template-columns: 1fr;
           }
           .pkg-specs-grid {

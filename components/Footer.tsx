@@ -1,5 +1,26 @@
 import Link from "next/link";
 import { waLink } from "@/lib/whatsapp";
+import packages from "@/data/packages";
+
+const linkStyle = { fontSize: "14px", color: "rgba(255,255,255,0.5)" };
+const headingStyle = {
+  fontSize: "11px",
+  fontWeight: 600,
+  textTransform: "uppercase" as const,
+  letterSpacing: "0.12em",
+  color: "rgba(255,255,255,0.3)",
+  marginBottom: "16px",
+};
+
+const infoLinks = [
+  { label: "Tentang Kami", href: "/tentang-kami" },
+  { label: "Testimoni", href: "/#testimoni" },
+  { label: "FAQ", href: "/#faq" },
+  { label: "Blog", href: "/blog" },
+  { label: "Kontak", href: "/#kontak" },
+  { label: "Syarat & Ketentuan", href: "/syarat-ketentuan" },
+  { label: "Kebijakan Privasi", href: "/kebijakan-privasi" },
+];
 
 export default function Footer() {
   const year = new Date().getFullYear();
@@ -95,69 +116,30 @@ export default function Footer() {
 
         {/* Paket */}
         <div>
-          <h4
-            style={{
-              fontSize: "11px",
-              fontWeight: 600,
-              textTransform: "uppercase",
-              letterSpacing: "0.12em",
-              color: "rgba(255,255,255,0.3)",
-              marginBottom: "16px",
-            }}
-          >
-            Paket
-          </h4>
+          <h4 style={headingStyle}>Paket</h4>
           <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: "10px" }}>
-            {["Trekking Curug", "Offroad Jeep", "Corporate Outing", "Sekolah & Kampus"].map(
-              (item) => (
-                <li key={item}>
-                  <Link
-                    href="#paket"
-                    className="hover-text-primary"
-                    style={{
-                      fontSize: "14px",
-                      color: "rgba(255,255,255,0.5)",
-                    }}
-                  >
-                    {item}
-                  </Link>
-                </li>
-              )
-            )}
+            {packages.map((pkg) => (
+              <li key={pkg.slug}>
+                <Link href={`/paket/${pkg.slug}`} className="hover-text-primary" style={linkStyle}>
+                  {pkg.name.replace(/^Trekking /, "")}
+                </Link>
+              </li>
+            ))}
+            <li>
+              <Link href="/kambing-guling" className="hover-text-primary" style={linkStyle}>
+                Kambing Guling
+              </Link>
+            </li>
           </ul>
         </div>
 
         {/* Info */}
         <div>
-          <h4
-            style={{
-              fontSize: "11px",
-              fontWeight: 600,
-              textTransform: "uppercase",
-              letterSpacing: "0.12em",
-              color: "rgba(255,255,255,0.3)",
-              marginBottom: "16px",
-            }}
-          >
-            Info
-          </h4>
+          <h4 style={headingStyle}>Info</h4>
           <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: "10px" }}>
-            {[
-              { label: "Tentang Kami", href: "#tentang" },
-              { label: "Galeri", href: "#gallery" },
-              { label: "Testimoni", href: "#" },
-              { label: "FAQ", href: "#" },
-              { label: "Kontak", href: "#kontak" },
-            ].map((item) => (
+            {infoLinks.map((item) => (
               <li key={item.label}>
-                <Link
-                  href={item.href}
-                  className="hover-text-primary"
-                  style={{
-                    fontSize: "14px",
-                    color: "rgba(255,255,255,0.5)",
-                  }}
-                >
+                <Link href={item.href} className="hover-text-primary" style={linkStyle}>
                   {item.label}
                 </Link>
               </li>
@@ -167,18 +149,25 @@ export default function Footer() {
 
         {/* Lokasi */}
         <div>
-          <h4
+          <h4 style={headingStyle}>Lokasi</h4>
+          <address
             style={{
-              fontSize: "11px",
-              fontWeight: 600,
-              textTransform: "uppercase",
-              letterSpacing: "0.12em",
-              color: "rgba(255,255,255,0.3)",
-              marginBottom: "16px",
+              fontStyle: "normal",
+              fontSize: "13px",
+              color: "rgba(255,255,255,0.5)",
+              lineHeight: 1.7,
+              marginBottom: "10px",
             }}
           >
-            Lokasi
-          </h4>
+            <strong style={{ color: "rgba(255,255,255,0.75)", fontWeight: 600 }}>SentulTrip</strong>
+            <br />
+            Kp. Cibingbin RT 001 RW 006, Desa Bojong Koneng, Kec. Babakan Madang, Kabupaten Bogor, Jawa Barat 16810
+            <br />
+            Telp/WA:{" "}
+            <a href="tel:+6285775777430" className="hover-text-primary" style={{ color: "rgba(255,255,255,0.75)" }}>
+              +62 857-7577-7430
+            </a>
+          </address>
           <a
             href="https://maps.app.goo.gl/NUeTnwXNEoJ9eUwf8"
             target="_blank"

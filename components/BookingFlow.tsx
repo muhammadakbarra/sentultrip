@@ -1,9 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { getTieredAdultPrice, getTieredChildPrice } from "@/lib/pricing";
+import {
+  JEEP_CAPACITY,
+  NASI_LIWET_MIN,
+  NASI_LIWET_PRICE,
+  PRICE_TIERS,
+  activeTierIndex,
+  computeQuote,
+  formatRupiah as formatPrice,
+  getPickupInfo,
+  getPriceUnit,
+  minBookingDate,
+  validateCounts,
+} from "@/lib/pricing";
 
 type BookingFlowProps = {
   packageSlug: string;
@@ -12,20 +24,6 @@ type BookingFlowProps = {
   marketPrice?: number;
 };
 
-function formatPrice(price: number) {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    maximumFractionDigits: 0,
-  }).format(price);
-}
-
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
-}
-
 function dateOnly(date: Date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -33,10 +31,9 @@ function dateOnly(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
-function startOfDay(date: Date) {
-  const next = new Date(date);
-  next.setHours(0, 0, 0, 0);
-  return next;
+function parseDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
 }
 
 function monthLabel(date: Date) {
@@ -44,48 +41,54 @@ function monthLabel(date: Date) {
 }
 
 function formatDisplayDate(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
   return new Intl.DateTimeFormat("id-ID", {
     weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date(year, month - 1, day));
+  }).format(parseDate(value));
 }
 
 const dayLabels = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 
+function Counter({ label, value, onDecrease, onIncrease }: { label: string; value: number; onDecrease: () => void; onIncrease: () => void }) {
+  return (
+    <div className="traveller-counter">
+      <button type="button" onClick={onDecrease} aria-label={`Kurangi ${label}`}>−</button>
+      <strong aria-live="polite">{value}</strong>
+      <button type="button" onClick={onIncrease} aria-label={`Tambah ${label}`}>+</button>
+    </div>
+  );
+}
+
 export default function BookingFlow({ packageSlug, packageName, price, marketPrice }: BookingFlowProps) {
   const router = useRouter();
-  const minDate = useMemo(() => dateOnly(addDays(new Date(), 1)), []);
-  const minDateObject = useMemo(() => startOfDay(addDays(new Date(), 1)), []);
+  const unit = getPriceUnit(packageSlug);
+  const isJeep = unit === "jeep";
+  const minDate = useMemo(() => minBookingDate(), []);
   const [visibleMonth, setVisibleMonth] = useState(() => {
-    const date = addDays(new Date(), 1);
+    const date = parseDate(minDate);
     return new Date(date.getFullYear(), date.getMonth(), 1);
   });
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"date" | "travellers">("date");
   const [startDate, setStartDate] = useState(minDate);
-  const [adultCount, setAdultCount] = useState(0);
+  const [adultCount, setAdultCount] = useState(isJeep ? 1 : 0);
   const [childCount, setChildCount] = useState(0);
+  const [jeepCount, setJeepCount] = useState(isJeep ? 1 : 0);
   const [nasiLiwetCount, setNasiLiwetCount] = useState(0);
   const [pickupCount, setPickupCount] = useState(0);
 
-  const isMainPackage = ["curug-bidadari", "curug-cibingbin", "desa-cisadon", "bukit-daolong", "puncak-langit"].includes(packageSlug);
+  const counts = { adult: adultCount, child: childCount, jeep: jeepCount, nasiLiwet: nasiLiwetCount, pickup: pickupCount };
+  const quote = computeQuote(packageSlug, price, counts);
+  const countError = validateCounts(packageSlug, counts);
   const totalCount = adultCount + childCount;
-  const tieredAdultPrice = getTieredAdultPrice(price, totalCount);
-  const tieredChildPrice = getTieredChildPrice(price, totalCount);
-  const nasiLiwetPrice = 50000;
-  const pickupPrice = isMainPackage ? 300000 : 400000;
-  const pickupMeetingPoint = isMainPackage ? "Pawon Sewu Roso" : "Sentul Nirwana";
-  const total =
-    adultCount * tieredAdultPrice +
-    childCount * tieredChildPrice +
-    nasiLiwetCount * nasiLiwetPrice +
-    pickupCount * pickupPrice;
-  const marketTotal = marketPrice && marketPrice > price
-    ? adultCount * marketPrice + childCount * (marketPrice - 20000) + nasiLiwetCount * nasiLiwetPrice + pickupCount * pickupPrice
+  const pickup = getPickupInfo(packageSlug);
+  const hasMarketPrice = Boolean(marketPrice && marketPrice > price);
+  const marketTotal = hasMarketPrice && !isJeep
+    ? quote.total - quote.adultPrice * adultCount - quote.childPrice * childCount + adultCount * marketPrice! + childCount * (marketPrice! - 20000)
     : 0;
+
   const calendarDays = useMemo(() => {
     const firstDay = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1);
     const startOffset = firstDay.getDay();
@@ -97,45 +100,59 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
     }
 
     for (let day = 1; day <= daysInMonth; day += 1) {
-      const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day);
-      const value = dateOnly(date);
-      cells.push({
-        key: value,
-        label: String(day),
-        value,
-        disabled: startOfDay(date) < minDateObject,
-      });
+      const value = dateOnly(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day));
+      cells.push({ key: value, label: String(day), value, disabled: value < minDate });
     }
 
     return cells;
-  }, [minDateObject, visibleMonth]);
+  }, [minDate, visibleMonth]);
 
+  const minDateObject = parseDate(minDate);
   const canGoPrevMonth =
     visibleMonth.getFullYear() > minDateObject.getFullYear() ||
     visibleMonth.getMonth() > minDateObject.getMonth();
 
+  // Per orang: dewasa langsung lompat ke minimum 3. Per jeep: minimal 1 dewasa, jeep ikut bertambah kalau penuh.
   const increaseAdult = () => {
-    setAdultCount((count) => (count < 3 ? 3 : count + 1));
+    if (isJeep) {
+      setAdultCount((c) => c + 1);
+      if (totalCount + 1 > jeepCount * JEEP_CAPACITY) setJeepCount((j) => j + 1);
+    } else {
+      setAdultCount((c) => (c < 3 ? 3 : c + 1));
+    }
   };
-
-  const decreaseAdult = () => {
-    setAdultCount((count) => {
-      if (count <= 3) return 0;
-      return count - 1;
-    });
+  const decreaseAdult = () => setAdultCount((c) => (isJeep ? Math.max(1, c - 1) : c <= 3 ? 0 : c - 1));
+  const increaseChild = () => {
+    setChildCount((c) => c + 1);
+    if (isJeep && totalCount + 1 > jeepCount * JEEP_CAPACITY) setJeepCount((j) => j + 1);
   };
-
-  const increaseChild = () => setChildCount((c) => c + 1);
   const decreaseChild = () => setChildCount((c) => Math.max(0, c - 1));
-
-  const increaseNasiLiwet = () => setNasiLiwetCount((c) => (c === 0 ? 5 : c + 1));
-  const decreaseNasiLiwet = () => setNasiLiwetCount((c) => (c <= 5 ? 0 : c - 1));
-
+  const increaseJeep = () => setJeepCount((c) => Math.min(20, c + 1));
+  const decreaseJeep = () => setJeepCount((c) => Math.max(1, Math.max(c - 1, Math.ceil(totalCount / JEEP_CAPACITY))));
+  const increaseNasiLiwet = () => setNasiLiwetCount((c) => (c === 0 ? NASI_LIWET_MIN : c + 1));
+  const decreaseNasiLiwet = () => setNasiLiwetCount((c) => (c <= NASI_LIWET_MIN ? 0 : c - 1));
   const increasePickup = () => setPickupCount((c) => c + 1);
   const decreasePickup = () => setPickupCount((c) => Math.max(0, c - 1));
 
+  const close = () => {
+    setOpen(false);
+    setStep("date");
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setStep("date");
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
   const goCheckout = () => {
-    if (adultCount < 3) return;
+    if (countError) return;
     const query = new URLSearchParams({
       package: packageSlug,
       startDate,
@@ -144,6 +161,7 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
       nasiLiwet: String(nasiLiwetCount),
       pickup: String(pickupCount),
     });
+    if (isJeep) query.set("jeep", String(jeepCount));
     router.push(`/checkout?${query.toString()}`);
   };
 
@@ -154,17 +172,14 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
       </button>
 
       {open ? createPortal(
-        <div className="booking-modal-backdrop" role="dialog" aria-modal="true">
+        <div
+          className="booking-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pesan ${packageName}`}
+        >
           <div className={`booking-modal-card${step === "travellers" ? " wide" : ""}`}>
-            <button
-              type="button"
-              className="booking-modal-close"
-              aria-label="Tutup modal"
-              onClick={() => {
-                setOpen(false);
-                setStep("date");
-              }}
-            >
+            <button type="button" className="booking-modal-close" aria-label="Tutup" onClick={close}>
               ×
             </button>
 
@@ -177,6 +192,7 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
                   <div className="booking-calendar-head">
                     <button
                       type="button"
+                      aria-label="Bulan sebelumnya"
                       onClick={() => setVisibleMonth((date) => new Date(date.getFullYear(), date.getMonth() - 1, 1))}
                       disabled={!canGoPrevMonth}
                     >
@@ -185,6 +201,7 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
                     <strong>{monthLabel(visibleMonth)}</strong>
                     <button
                       type="button"
+                      aria-label="Bulan berikutnya"
                       onClick={() => setVisibleMonth((date) => new Date(date.getFullYear(), date.getMonth() + 1, 1))}
                     >
                       ›
@@ -200,6 +217,7 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
                           key={day.key}
                           type="button"
                           disabled={day.disabled}
+                          aria-pressed={day.value === startDate}
                           className={day.value === startDate ? "selected" : ""}
                           onClick={() => setStartDate(day.value!)}
                         >
@@ -219,112 +237,119 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
             ) : (
               <div>
                 <p className="booking-modal-kicker">Tipe Paket</p>
-                <h2 className="booking-modal-title">Pilih jumlah traveller</h2>
+                <h2 className="booking-modal-title">{isJeep ? "Pilih jumlah jeep & peserta" : "Pilih jumlah traveller"}</h2>
 
                 <div className="booking-travellers-layout">
                   <div className="booking-travellers-left">
-                    <p className="booking-addons-label">Peserta</p>
-                    <div className="package-type-card">
-                      <div>
-                        <h3>Dewasa</h3>
-                        {marketPrice && <s className="pkg-market-price">{formatPrice(marketPrice)} / orang</s>}
-                        <p>{formatPrice(tieredAdultPrice)} / orang</p>
-                        <small>Minimum pemesanan 3 orang{tieredAdultPrice < price ? ` · Hemat Rp ${((price - tieredAdultPrice) / 1000).toFixed(0)}k/orang` : ""}</small>
-                      </div>
-                      <div className="traveller-counter">
-                        <button type="button" onClick={decreaseAdult}>−</button>
-                        <strong>{adultCount}</strong>
-                        <button type="button" onClick={increaseAdult}>+</button>
-                      </div>
-                    </div>
-
-                    <div className="package-type-card">
-                      <div>
-                        <h3>Anak</h3>
-                        {marketPrice && <s className="pkg-market-price">{formatPrice(marketPrice - 20000)} / orang</s>}
-                        <p>{formatPrice(tieredChildPrice)} / orang</p>
-                      </div>
-                      <div className="traveller-counter">
-                        <button type="button" onClick={decreaseChild}>−</button>
-                        <strong>{childCount}</strong>
-                        <button type="button" onClick={increaseChild}>+</button>
-                      </div>
-                    </div>
+                    {isJeep ? (
+                      <>
+                        <p className="booking-addons-label">Jeep</p>
+                        <div className="package-type-card">
+                          <div>
+                            <h3>Jeep 4x4</h3>
+                            <p>{formatPrice(price)} / jeep</p>
+                            <small>Maks. {JEEP_CAPACITY} peserta per jeep · termasuk driver &amp; BBM</small>
+                          </div>
+                          <Counter label="jeep" value={jeepCount} onDecrease={decreaseJeep} onIncrease={increaseJeep} />
+                        </div>
+                        <p className="booking-addons-label">Peserta</p>
+                        <div className="package-type-card">
+                          <div>
+                            <h3>Dewasa</h3>
+                            <small>Sudah termasuk harga jeep</small>
+                          </div>
+                          <Counter label="dewasa" value={adultCount} onDecrease={decreaseAdult} onIncrease={increaseAdult} />
+                        </div>
+                        <div className="package-type-card">
+                          <div>
+                            <h3>Anak</h3>
+                            <small>Dihitung dalam kapasitas jeep</small>
+                          </div>
+                          <Counter label="anak" value={childCount} onDecrease={decreaseChild} onIncrease={increaseChild} />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="booking-addons-label">Peserta</p>
+                        <div className="package-type-card">
+                          <div>
+                            <h3>Dewasa</h3>
+                            {hasMarketPrice && <s className="pkg-market-price">{formatPrice(marketPrice!)} / orang</s>}
+                            <p>{formatPrice(quote.adultPrice)} / orang</p>
+                            <small>Minimum pemesanan 3 orang{quote.adultPrice < price ? ` · Hemat Rp ${((price - quote.adultPrice) / 1000).toFixed(0)}k/orang` : ""}</small>
+                          </div>
+                          <Counter label="dewasa" value={adultCount} onDecrease={decreaseAdult} onIncrease={increaseAdult} />
+                        </div>
+                        <div className="package-type-card">
+                          <div>
+                            <h3>Anak</h3>
+                            {hasMarketPrice && <s className="pkg-market-price">{formatPrice(marketPrice! - 20000)} / orang</s>}
+                            <p>{formatPrice(quote.childPrice)} / orang</p>
+                          </div>
+                          <Counter label="anak" value={childCount} onDecrease={decreaseChild} onIncrease={increaseChild} />
+                        </div>
+                      </>
+                    )}
 
                     <p className="booking-addons-label">Tambahan (opsional)</p>
 
                     <div className="package-type-card">
                       <div>
                         <h3>Nasi Liwet Komplit</h3>
-                        <p>{formatPrice(nasiLiwetPrice)} / porsi</p>
-                        <small>Min. 5 porsi · Saung Sunda · Menu lengkap</small>
+                        <p>{formatPrice(NASI_LIWET_PRICE)} / porsi</p>
+                        <small>Min. {NASI_LIWET_MIN} porsi · Saung Sunda · Menu lengkap</small>
                       </div>
-                      <div className="traveller-counter">
-                        <button type="button" onClick={decreaseNasiLiwet}>−</button>
-                        <strong>{nasiLiwetCount}</strong>
-                        <button type="button" onClick={increaseNasiLiwet}>+</button>
-                      </div>
+                      <Counter label="nasi liwet" value={nasiLiwetCount} onDecrease={decreaseNasiLiwet} onIncrease={increaseNasiLiwet} />
                     </div>
 
                     <div className="package-type-card">
                       <div>
                         <h3>Mobil Pick-up</h3>
-                        <p>{formatPrice(pickupPrice)} / mobil (pp)</p>
-                        <small>Maks. 10 pax/mobil · Start {pickupMeetingPoint}</small>
+                        <p>{formatPrice(pickup.price)} / mobil (pp)</p>
+                        <small>Maks. 10 pax/mobil · Start {pickup.meetingPoint}</small>
                       </div>
-                      <div className="traveller-counter">
-                        <button type="button" onClick={decreasePickup}>−</button>
-                        <strong>{pickupCount}</strong>
-                        <button type="button" onClick={increasePickup}>+</button>
-                      </div>
+                      <Counter label="mobil pick-up" value={pickupCount} onDecrease={decreasePickup} onIncrease={increasePickup} />
                     </div>
-
                   </div>
 
                   <div className="booking-travellers-right">
-                    <div className="booking-tier-info">
-                      <p className="booking-tier-title">🎉 Makin banyak, makin hemat!</p>
-                      <table className="booking-tier-table">
-                        <thead>
-                          <tr>
-                            <th>Total Peserta</th>
-                            <th>Dewasa</th>
-                            <th>Anak</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {[
-                            { label: "3–10 orang",  adult: price,         child: price - 20000 },
-                            { label: "11–20 orang", adult: price - 10000, child: price - 30000 },
-                            { label: "21–30 orang", adult: price - 20000, child: price - 40000 },
-                            { label: "31+ orang",   adult: price - 30000, child: price - 50000 },
-                          ].map((tier, i) => {
-                            const activeTier = Math.min(Math.floor(Math.max(totalCount - 1, 0) / 10), 3);
-                            return (
-                              <tr key={i} className={i === activeTier ? "active" : ""}>
+                    {!isJeep && (
+                      <div className="booking-tier-info">
+                        <p className="booking-tier-title">🎉 Makin banyak, makin hemat!</p>
+                        <table className="booking-tier-table">
+                          <thead>
+                            <tr>
+                              <th>Total Peserta</th>
+                              <th>Dewasa</th>
+                              <th>Anak</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {PRICE_TIERS.map((tier, i) => (
+                              <tr key={tier.label} className={i === activeTierIndex(totalCount) ? "active" : ""}>
                                 <td>{tier.label}</td>
-                                <td>{formatPrice(tier.adult)}</td>
-                                <td>{formatPrice(tier.child)}</td>
+                                <td>{formatPrice(price - tier.discount)}</td>
+                                <td>{formatPrice(price - 20000 - tier.discount)}</td>
                               </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
 
                     <div className="booking-summary-box">
                       <h3>Ringkasan Pemesanan</h3>
                       <div><span>Nama Paket</span><strong>{packageName}</strong></div>
                       <div><span>Tanggal Mulai</span><strong>{formatDisplayDate(startDate)}</strong></div>
-                      {adultCount > 0 && <div><span>Dewasa × {adultCount}</span><strong>{formatPrice(adultCount * tieredAdultPrice)}</strong></div>}
-                      {childCount > 0 && <div><span>Anak × {childCount}</span><strong>{formatPrice(childCount * tieredChildPrice)}</strong></div>}
-                      {nasiLiwetCount > 0 && <div><span>Nasi Liwet × {nasiLiwetCount}</span><strong>{formatPrice(nasiLiwetCount * nasiLiwetPrice)}</strong></div>}
-                      {pickupCount > 0 && <div><span>Pick-up × {pickupCount}</span><strong>{formatPrice(pickupCount * pickupPrice)}</strong></div>}
+                      {isJeep && <div><span>Peserta</span><strong>{adultCount} Dewasa{childCount > 0 ? `, ${childCount} Anak` : ""}</strong></div>}
+                      {quote.lines.map((line) => (
+                        <div key={line.key}><span>{line.label} × {line.quantity}</span><strong>{formatPrice(line.total)}</strong></div>
+                      ))}
                       <div>
                         <span>Total</span>
                         <div style={{ textAlign: "right" }}>
-                          {marketTotal > total && <s className="summary-market-total">{formatPrice(marketTotal)}</s>}
-                          <strong>{formatPrice(total)}</strong>
+                          {marketTotal > quote.total && <s className="summary-market-total">{formatPrice(marketTotal)}</s>}
+                          <strong>{formatPrice(quote.total)}</strong>
                         </div>
                       </div>
                     </div>
@@ -334,13 +359,13 @@ export default function BookingFlow({ packageSlug, packageName, price, marketPri
                 <button
                   type="button"
                   className="booking-modal-primary"
-                  disabled={adultCount < 3}
+                  disabled={Boolean(countError)}
                   onClick={goCheckout}
                   style={{ marginTop: 20 }}
                 >
                   Proses
                 </button>
-                {adultCount < 3 ? <p className="booking-help">Pilih minimal 3 dewasa untuk melanjutkan.</p> : null}
+                {countError ? <p className="booking-help">{countError}</p> : null}
               </div>
             )}
           </div>

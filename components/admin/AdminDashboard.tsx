@@ -8,7 +8,7 @@ import {
 } from "recharts";
 import { logoutAction } from "@/app/admin/actions";
 
-type MenuKey = "statistik" | "pesanan" | "data" | "wa";
+type MenuKey = "statistik" | "pesanan" | "voucher" | "data" | "wa";
 
 type AnalyticsSummary = {
   activeUsers: number;
@@ -66,9 +66,14 @@ type Booking = {
   adultCount: number;
   childCount: number;
   adultPrice: number;
+  jeepCount: number;
   nasiLiwetCount: number;
   pickupCount: number;
+  subtotalAmount: number;
+  discountAmount: number;
   totalAmount: number;
+  couponCode: string;
+  commissionAmount: number;
   firstName: string;
   lastName: string;
   email: string;
@@ -85,6 +90,38 @@ type BookingsState = {
   loading: boolean;
   error?: string;
   bookings: Booking[];
+  total: number;
+};
+
+type BookingStatus = "pending" | "confirmed" | "cancelled";
+
+type CouponRow = {
+  code: string;
+  ownerName: string;
+  ownerContact: string;
+  discountPercent: number;
+  commissionPercent: number;
+  active: boolean;
+  paidOrders: number;
+  pendingOrders: number;
+  paidRevenue: number;
+  commissionEarned: number;
+};
+
+type CouponForm = {
+  code: string;
+  ownerName: string;
+  ownerContact: string;
+  discountPercent: string;
+  commissionPercent: string;
+};
+
+const EMPTY_COUPON_FORM: CouponForm = { code: "", ownerName: "", ownerContact: "", discountPercent: "5", commissionPercent: "15" };
+const BOOKINGS_PAGE_SIZE = 50;
+const STATUS_LABEL: Record<string, string> = {
+  pending: "Menunggu",
+  confirmed: "Lunas",
+  cancelled: "Dibatalkan",
 };
 
 type BankAccount = {
@@ -148,6 +185,12 @@ const IconSidebarOpen = () => (
     <path d="M13 9l3 3-3 3"/>
   </svg>
 );
+const IconTicket = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 8a2 2 0 002-2h14a2 2 0 002 2v2a2 2 0 000 4v2a2 2 0 01-2 2H5a2 2 0 01-2-2v-2a2 2 0 000-4z"/>
+    <line x1="13" y1="6" x2="13" y2="18" strokeDasharray="2 2"/>
+  </svg>
+);
 const IconWhatsApp = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/>
@@ -157,6 +200,7 @@ const IconWhatsApp = () => (
 const menuItems: Array<{ key: MenuKey; label: string; icon: ReactNode; description: string }> = [
   { key: "statistik", label: "Statistik", icon: <IconChart />, description: "Google Analytics" },
   { key: "pesanan", label: "Pesanan", icon: <IconClipboard />, description: "Booking pelanggan" },
+  { key: "voucher", label: "Voucher", icon: <IconTicket />, description: "Kode diskon & afiliasi" },
   { key: "data", label: "Data", icon: <IconLock />, description: "Credential rahasia" },
   { key: "wa", label: "WhatsApp", icon: <IconWhatsApp />, description: "Notif Fonnte" },
 ];
@@ -171,25 +215,6 @@ function formatCurrency(value?: number) {
     currency: "IDR",
     maximumFractionDigits: 0,
   }).format(value || 0);
-}
-
-function formatDisplayDate(value: string) {
-  if (!value) return "-";
-
-  const raw = String(value);
-  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const parsedDate = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    : new Date(raw);
-
-  if (Number.isNaN(parsedDate.getTime())) return raw;
-
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(parsedDate);
 }
 
 function formatShortDate(value: string) {
@@ -232,7 +257,13 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
   const [bookingsState, setBookingsState] = useState<BookingsState>({
     loading: true,
     bookings: [],
+    total: 0,
   });
+  const [statusFilter, setStatusFilter] = useState<"" | BookingStatus>("");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [bookingPage, setBookingPage] = useState(1);
+  const [actionError, setActionError] = useState("");
   const [bankAccountState, setBankAccountState] = useState<BankAccountState>({
     loading: true,
     saving: false,
@@ -246,23 +277,122 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
     testing: false,
     settings: { fonnteToken: "", targetNumber: "", autoNotify: true },
   });
-  const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const [confirming, setConfirming] = useState<{ id: number; status: BookingStatus } | null>(null);
 
-  async function confirmPayment(id: number) {
-    await fetch("/api/admin/bookings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status: "confirmed" }),
-    });
-    setConfirmingId(null);
+  async function changeStatus(id: number, status: BookingStatus) {
+    setActionError("");
+    try {
+      const response = await fetch("/api/admin/bookings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Gagal mengubah status pesanan.");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Gagal mengubah status pesanan.");
+      return;
+    } finally {
+      setConfirming(null);
+    }
     setBookingsState((prev) => ({
       ...prev,
-      bookings: prev.bookings.map((b) => b.id === id ? { ...b, status: "confirmed" } : b),
+      bookings: prev.bookings.map((b) => (b.id === id ? { ...b, status } : b)),
     }));
-    if (selectedBooking?.id === id) {
-      setSelectedBooking((prev) => prev ? { ...prev, status: "confirmed" } : prev);
+    setSelectedBooking((prev) => (prev?.id === id ? { ...prev, status } : prev));
+  }
+
+  const [coupons, setCoupons] = useState<{ loading: boolean; error?: string; items: CouponRow[] }>({ loading: true, items: [] });
+  const [couponForm, setCouponForm] = useState<CouponForm>(EMPTY_COUPON_FORM);
+  const [couponEditing, setCouponEditing] = useState(false);
+  const [couponSaving, setCouponSaving] = useState(false);
+  const [couponMessage, setCouponMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function loadCoupons() {
+    try {
+      const response = await fetch("/api/admin/coupons", { cache: "no-store" });
+      const data = await response.json();
+      setCoupons({ loading: false, error: data.error, items: data.coupons || [] });
+    } catch {
+      setCoupons({ loading: false, error: "Gagal memuat voucher.", items: [] });
     }
   }
+
+  useEffect(() => {
+    if (activeMenu === "voucher") void loadCoupons();
+  }, [activeMenu]);
+
+  async function saveCoupon(e: React.FormEvent) {
+    e.preventDefault();
+    setCouponSaving(true);
+    setCouponMessage(null);
+    try {
+      const existing = coupons.items.find((c) => c.code === couponForm.code.trim().toUpperCase());
+      const response = await fetch("/api/admin/coupons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...couponForm,
+          discountPercent: Number(couponForm.discountPercent),
+          commissionPercent: Number(couponForm.commissionPercent),
+          active: existing ? existing.active : true,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Gagal menyimpan voucher.");
+      setCouponMessage({ ok: true, text: `Voucher ${data.coupon.code} tersimpan.` });
+      setCouponForm(EMPTY_COUPON_FORM);
+      setCouponEditing(false);
+      await loadCoupons();
+    } catch (error) {
+      setCouponMessage({ ok: false, text: error instanceof Error ? error.message : "Gagal menyimpan voucher." });
+    } finally {
+      setCouponSaving(false);
+    }
+  }
+
+  async function toggleCoupon(code: string, active: boolean) {
+    setCouponMessage(null);
+    const response = await fetch("/api/admin/coupons", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, active }),
+    }).catch(() => null);
+    if (!response?.ok) {
+      setCouponMessage({ ok: false, text: "Gagal mengubah status voucher." });
+      return;
+    }
+    setCoupons((prev) => ({ ...prev, items: prev.items.map((c) => (c.code === code ? { ...c, active } : c)) }));
+  }
+
+  function editCoupon(c: CouponRow) {
+    setCouponForm({
+      code: c.code,
+      ownerName: c.ownerName,
+      ownerContact: c.ownerContact,
+      discountPercent: String(c.discountPercent),
+      commissionPercent: String(c.commissionPercent),
+    });
+    setCouponEditing(true);
+    setCouponMessage(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function showCouponOrders(code: string) {
+    setSearchInput(code);
+    setStatusFilter("");
+    navigate("pesanan");
+  }
+
+  // Debounce kotak pencarian
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setBookingPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
   const active = useMemo(() => menuItems.find((item) => item.key === activeMenu)!, [activeMenu]);
 
   useEffect(() => {
@@ -377,7 +507,10 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
       setBookingsState((current) => ({ ...current, loading: true }));
 
       try {
-        const response = await fetch("/api/admin/bookings", { cache: "no-store" });
+        const query = new URLSearchParams({ page: String(bookingPage) });
+        if (statusFilter) query.set("status", statusFilter);
+        if (search) query.set("q", search);
+        const response = await fetch(`/api/admin/bookings?${query}`, { cache: "no-store" });
         const data = await response.json();
 
         if (cancelled) return;
@@ -386,6 +519,7 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
           loading: false,
           error: data.error,
           bookings: data.bookings || [],
+          total: Number(data.total || 0),
         });
       } catch {
         if (cancelled) return;
@@ -393,6 +527,7 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
           loading: false,
           error: "Gagal memuat data pesanan.",
           bookings: [],
+          total: 0,
         });
       }
     }
@@ -402,7 +537,7 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bookingPage, statusFilter, search]);
 
   useEffect(() => {
     async function loadWaSettings() {
@@ -862,6 +997,33 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
               <div className="admin-content-icon">🧾</div>
             </div>
 
+            <div className="admin-booking-filters">
+              <input
+                type="search"
+                className="admin-wa-input admin-booking-search"
+                placeholder="Cari kode, nama, email, HP, paket…"
+                aria-label="Cari pesanan"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+              <div className="admin-booking-status-tabs" role="tablist" aria-label="Filter status">
+                {([["", "Semua"], ["pending", "Menunggu"], ["confirmed", "Lunas"], ["cancelled", "Dibatalkan"]] as const).map(([value, label]) => (
+                  <button
+                    key={value || "all"}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === value}
+                    className={statusFilter === value ? "active" : ""}
+                    onClick={() => { setStatusFilter(value); setBookingPage(1); }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {actionError ? <div className="admin-login-error" role="alert" style={{ marginBottom: 12 }}>{actionError}</div> : null}
+
             {bookingsState.loading ? (
               <div className="admin-placeholder">
                 <h3 className="admin-placeholder-title">Memuat pesanan...</h3>
@@ -874,6 +1036,7 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                 </p>
               </div>
             ) : bookingsState.bookings.length ? (
+              <>
               <div className="admin-booking-table-wrap">
                 <table className="admin-booking-table">
                   <thead>
@@ -891,7 +1054,7 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                   <tbody>
                     {bookingsState.bookings.map((booking, i) => (
                       <tr key={booking.id}>
-                        <td className="admin-bt-num">{i + 1}</td>
+                        <td className="admin-bt-num">{(bookingPage - 1) * BOOKINGS_PAGE_SIZE + i + 1}</td>
                         <td className="admin-bt-code">{booking.bookingCode}</td>
                         <td>
                           <div className="admin-bt-name">{[booking.firstName, booking.lastName].filter(Boolean).join(" ")}</div>
@@ -899,9 +1062,12 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                         </td>
                         <td>{booking.packageName}</td>
                         <td>{formatShortDate(booking.startDate)}</td>
-                        <td className="admin-bt-total">{formatCurrency(booking.totalAmount)}</td>
+                        <td className="admin-bt-total">
+                          {formatCurrency(booking.totalAmount)}
+                          {booking.couponCode ? <div className="admin-bt-coupon">🎟️ {booking.couponCode}</div> : null}
+                        </td>
                         <td>
-                          <span className={`admin-bt-status ${booking.status}`}>{booking.status}</span>
+                          <span className={`admin-bt-status ${booking.status}`}>{STATUS_LABEL[booking.status] ?? booking.status}</span>
                         </td>
                         <td className="admin-bt-actions">
                           <button
@@ -922,32 +1088,44 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                             </a>
                           )}
                           {booking.status === "pending" && (
-                            confirmingId === booking.id ? (
+                            confirming?.id === booking.id ? (
                               <span className="admin-bt-confirm-row">
-                                <span className="admin-bt-confirm-label">Sudah bayar?</span>
+                                <span className="admin-bt-confirm-label">
+                                  {confirming.status === "confirmed" ? "Sudah bayar?" : "Batalkan pesanan?"}
+                                </span>
                                 <button
                                   type="button"
-                                  className="admin-bt-btn admin-bt-btn-confirm"
-                                  onClick={() => confirmPayment(booking.id)}
+                                  className={`admin-bt-btn ${confirming.status === "confirmed" ? "admin-bt-btn-confirm" : "admin-bt-btn-danger"}`}
+                                  onClick={() => changeStatus(booking.id, confirming.status)}
                                 >
                                   Ya
                                 </button>
                                 <button
                                   type="button"
                                   className="admin-bt-btn admin-bt-btn-cancel"
-                                  onClick={() => setConfirmingId(null)}
+                                  onClick={() => setConfirming(null)}
                                 >
-                                  Batal
+                                  Tidak
                                 </button>
                               </span>
                             ) : (
-                              <button
-                                type="button"
-                                className="admin-bt-btn admin-bt-btn-paid"
-                                onClick={() => setConfirmingId(booking.id)}
-                              >
-                                Sudah Bayar
-                              </button>
+                              <span className="admin-bt-confirm-row">
+                                <button
+                                  type="button"
+                                  className="admin-bt-btn admin-bt-btn-paid"
+                                  style={{ marginTop: 0 }}
+                                  onClick={() => setConfirming({ id: booking.id, status: "confirmed" })}
+                                >
+                                  Sudah Bayar
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-bt-btn admin-bt-btn-cancel"
+                                  onClick={() => setConfirming({ id: booking.id, status: "cancelled" })}
+                                >
+                                  Batalkan
+                                </button>
+                              </span>
                             )
                           )}
                         </td>
@@ -956,9 +1134,198 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                   </tbody>
                 </table>
               </div>
+              {bookingsState.total > BOOKINGS_PAGE_SIZE && (
+                <div className="admin-booking-pagination">
+                  <button type="button" className="admin-bt-btn admin-bt-btn-detail" disabled={bookingPage <= 1} onClick={() => setBookingPage((p) => p - 1)}>
+                    ‹ Sebelumnya
+                  </button>
+                  <span>
+                    Halaman {bookingPage} dari {Math.ceil(bookingsState.total / BOOKINGS_PAGE_SIZE)} · {formatNumber(bookingsState.total)} pesanan
+                  </span>
+                  <button
+                    type="button"
+                    className="admin-bt-btn admin-bt-btn-detail"
+                    disabled={bookingPage >= Math.ceil(bookingsState.total / BOOKINGS_PAGE_SIZE)}
+                    onClick={() => setBookingPage((p) => p + 1)}
+                  >
+                    Berikutnya ›
+                  </button>
+                </div>
+              )}
+              </>
             ) : (
               <div className="admin-placeholder">
-                <h3 className="admin-placeholder-title">Belum ada pesanan</h3>
+                <h3 className="admin-placeholder-title">
+                  {search || statusFilter ? "Tidak ada pesanan yang cocok" : "Belum ada pesanan"}
+                </h3>
+              </div>
+            )}
+          </div>
+        ) : activeMenu === "voucher" ? (
+          <div className="admin-content-card">
+            <div className="admin-content-header">
+              <div>
+                <p className="admin-kicker">Afiliasi</p>
+                <h2 className="admin-content-title">Voucher &amp; Komisi</h2>
+              </div>
+              <div className="admin-content-icon"><IconTicket /></div>
+            </div>
+
+            <div className="admin-wa-info-box">
+              <p className="admin-wa-info-title">Cara Kerja</p>
+              <p className="admin-wa-info-text">
+                Customer memasukkan kode di halaman checkout dan langsung dapat potongan <b>Diskon %</b> dari subtotal.
+                Pemilik kode (mis. influencer) mendapat <b>Komisi %</b> dari total yang dibayar customer (setelah diskon).
+                Komisi hanya dihitung dari pesanan berstatus <b>Lunas</b>.
+              </p>
+            </div>
+
+            <form className="admin-wa-form" onSubmit={saveCoupon}>
+              <div className="admin-coupon-grid">
+                <div className="admin-wa-field">
+                  <label className="admin-wa-label" htmlFor="coupon-code">Kode Voucher</label>
+                  <input
+                    id="coupon-code"
+                    className="admin-wa-input"
+                    placeholder="mis. ALSES101"
+                    value={couponForm.code}
+                    readOnly={couponEditing}
+                    onChange={(e) => setCouponForm((f) => ({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") }))}
+                    maxLength={20}
+                    required
+                  />
+                </div>
+                <div className="admin-wa-field">
+                  <label className="admin-wa-label" htmlFor="coupon-owner">Nama Pemilik Kode</label>
+                  <input
+                    id="coupon-owner"
+                    className="admin-wa-input"
+                    placeholder="mis. nama influencer"
+                    value={couponForm.ownerName}
+                    onChange={(e) => setCouponForm((f) => ({ ...f, ownerName: e.target.value }))}
+                    maxLength={100}
+                    required
+                  />
+                </div>
+                <div className="admin-wa-field">
+                  <label className="admin-wa-label" htmlFor="coupon-contact">Kontak (opsional)</label>
+                  <input
+                    id="coupon-contact"
+                    className="admin-wa-input"
+                    placeholder="No. WA / Instagram"
+                    value={couponForm.ownerContact}
+                    onChange={(e) => setCouponForm((f) => ({ ...f, ownerContact: e.target.value }))}
+                    maxLength={100}
+                  />
+                </div>
+                <div className="admin-wa-field">
+                  <label className="admin-wa-label" htmlFor="coupon-discount">Diskon Customer (%)</label>
+                  <input
+                    id="coupon-discount"
+                    className="admin-wa-input"
+                    type="number"
+                    min={0}
+                    max={90}
+                    step={1}
+                    value={couponForm.discountPercent}
+                    onChange={(e) => setCouponForm((f) => ({ ...f, discountPercent: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="admin-wa-field">
+                  <label className="admin-wa-label" htmlFor="coupon-commission">Komisi Pemilik (%)</label>
+                  <input
+                    id="coupon-commission"
+                    className="admin-wa-input"
+                    type="number"
+                    min={0}
+                    max={90}
+                    step={1}
+                    value={couponForm.commissionPercent}
+                    onChange={(e) => setCouponForm((f) => ({ ...f, commissionPercent: e.target.value }))}
+                    required
+                  />
+                </div>
+              </div>
+
+              {couponMessage ? (
+                <p className={couponMessage.ok ? "admin-coupon-ok" : "admin-wa-error"} role="status">{couponMessage.text}</p>
+              ) : null}
+
+              <div className="admin-wa-actions">
+                <button type="submit" className="admin-wa-btn-save" disabled={couponSaving}>
+                  {couponSaving ? "Menyimpan..." : couponEditing ? "Simpan Perubahan" : "Tambah Voucher"}
+                </button>
+                {couponEditing ? (
+                  <button
+                    type="button"
+                    className="admin-wa-btn-test"
+                    onClick={() => { setCouponForm(EMPTY_COUPON_FORM); setCouponEditing(false); setCouponMessage(null); }}
+                  >
+                    Batal Edit
+                  </button>
+                ) : null}
+              </div>
+            </form>
+
+            {coupons.loading ? (
+              <p className="admin-placeholder-title" style={{ marginTop: 20 }}>Memuat voucher...</p>
+            ) : coupons.error ? (
+              <p className="admin-wa-error" style={{ marginTop: 20 }}>{coupons.error}</p>
+            ) : coupons.items.length ? (
+              <div className="admin-booking-table-wrap" style={{ marginTop: 24 }}>
+                <table className="admin-booking-table">
+                  <thead>
+                    <tr>
+                      <th>Kode</th>
+                      <th>Pemilik</th>
+                      <th>Diskon</th>
+                      <th>Komisi</th>
+                      <th>Pesanan Lunas</th>
+                      <th>Omzet Lunas</th>
+                      <th>Komisi Terkumpul</th>
+                      <th>Status</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {coupons.items.map((c) => (
+                      <tr key={c.code}>
+                        <td className="admin-bt-code">{c.code}</td>
+                        <td>
+                          <div className="admin-bt-name">{c.ownerName || "-"}</div>
+                          {c.ownerContact ? <div className="admin-bt-email">{c.ownerContact}</div> : null}
+                        </td>
+                        <td>{c.discountPercent}%</td>
+                        <td>{c.commissionPercent}%</td>
+                        <td>
+                          {formatNumber(c.paidOrders)}
+                          {c.pendingOrders > 0 ? <div className="admin-bt-email">+{c.pendingOrders} menunggu</div> : null}
+                        </td>
+                        <td className="admin-bt-total">{formatCurrency(c.paidRevenue)}</td>
+                        <td className="admin-bt-total">{formatCurrency(c.commissionEarned)}</td>
+                        <td>
+                          <span className={`admin-bt-status ${c.active ? "confirmed" : "cancelled"}`}>{c.active ? "Aktif" : "Nonaktif"}</span>
+                        </td>
+                        <td className="admin-bt-actions">
+                          <button type="button" className="admin-bt-btn admin-bt-btn-detail" onClick={() => editCoupon(c)}>Edit</button>
+                          <button type="button" className="admin-bt-btn admin-bt-btn-detail" onClick={() => showCouponOrders(c.code)}>Pesanan</button>
+                          <button
+                            type="button"
+                            className={`admin-bt-btn ${c.active ? "admin-bt-btn-cancel" : "admin-bt-btn-wa"}`}
+                            onClick={() => toggleCoupon(c.code, !c.active)}
+                          >
+                            {c.active ? "Nonaktifkan" : "Aktifkan"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="admin-placeholder" style={{ marginTop: 20 }}>
+                <h3 className="admin-placeholder-title">Belum ada voucher</h3>
               </div>
             )}
           </div>
@@ -1165,6 +1532,7 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                   <p className="admin-detail-label">Peserta</p>
                   <p className="admin-detail-value">
                     {selectedBooking.adultCount} Dewasa{selectedBooking.childCount > 0 ? ` · ${selectedBooking.childCount} Anak` : ""}
+                    {selectedBooking.jeepCount > 0 ? ` · ${selectedBooking.jeepCount} Jeep` : ""}
                   </p>
                 </div>
                 {(selectedBooking.nasiLiwetCount > 0 || selectedBooking.pickupCount > 0) && (
@@ -1198,9 +1566,25 @@ export default function AdminDashboard({ username, initialMenu = "statistik" }: 
                           : selectedBooking.paymentMethod}
                   </p>
                 </div>
+                {selectedBooking.couponCode ? (
+                  <>
+                    <div className="admin-detail-section">
+                      <p className="admin-detail-label">Voucher</p>
+                      <p className="admin-detail-value">
+                        {selectedBooking.couponCode} · diskon {formatCurrency(selectedBooking.discountAmount)}
+                        <br />
+                        <small>Subtotal {formatCurrency(selectedBooking.subtotalAmount)}</small>
+                      </p>
+                    </div>
+                    <div className="admin-detail-section">
+                      <p className="admin-detail-label">Komisi Pemilik Kode</p>
+                      <p className="admin-detail-value">{formatCurrency(selectedBooking.commissionAmount)}</p>
+                    </div>
+                  </>
+                ) : null}
                 <div className="admin-detail-section">
                   <p className="admin-detail-label">Status</p>
-                  <p className="admin-detail-value"><span className={`admin-bt-status ${selectedBooking.status}`}>{selectedBooking.status}</span></p>
+                  <p className="admin-detail-value"><span className={`admin-bt-status ${selectedBooking.status}`}>{STATUS_LABEL[selectedBooking.status] ?? selectedBooking.status}</span></p>
                 </div>
                 <div className="admin-detail-section">
                   <p className="admin-detail-label">Waktu Pesan</p>

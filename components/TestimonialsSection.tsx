@@ -106,7 +106,7 @@ export default function TestimonialsSection() {
           >
             <span style={{ color: "#d97706", fontSize: "13px" }}>★★★★★</span>
             <span style={{ fontSize: "12.5px", fontWeight: 700, color: "#854d0e" }}>
-              5.0 / 5.0 (1.200+ Trip)
+              4.8 / 5 · 8 ulasan Google
             </span>
           </div>
         </div>

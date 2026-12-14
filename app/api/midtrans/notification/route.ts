@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyMidtransSignature } from "@/lib/midtrans";
 import { createBooking, updateBookingStatus, getBookingByTripCode } from "@/lib/bookings";
 import { getPackageDetail } from "@/data/packageDetails";
-import { getTieredAdultPrice, getTieredChildPrice } from "@/lib/pricing";
+import { applyCoupon, computeQuote, validateCounts } from "@/lib/pricing";
 import { getWaSettings } from "@/lib/wa-settings";
 import { sendFonnteMessage, buildBookingNotifMessage } from "@/lib/fonnte";
 
@@ -27,8 +27,7 @@ export async function POST(req: NextRequest) {
   const { order_id, status_code, gross_amount, signature_key, transaction_status, fraud_status, custom_field1 } = body;
 
   // Verify signature — return 200 either way so Midtrans always sees the endpoint as reachable
-  const expected = verifyMidtransSignature(order_id, status_code, gross_amount);
-  if (signature_key !== expected) {
+  if (!verifyMidtransSignature(String(order_id), String(status_code), String(gross_amount), String(signature_key ?? ""))) {
     return NextResponse.json({ ok: true, skipped: "invalid_signature" });
   }
 
@@ -53,32 +52,28 @@ export async function POST(req: NextRequest) {
 
     const d = JSON.parse(custom_field1) as {
       ps: string; sd: string;
-      a: number; c: number; nl: number; pu: number;
+      a: number; c: number; j?: number; nl: number; pu: number;
       fn: string; ph: string; em: string; ci: string;
+      cp?: string; dp?: number; cm?: number;
     };
 
-    // Validate parsed payload
     if (!d.ps || !d.sd || !d.fn || !d.ph || !d.em || !d.ci) {
       return NextResponse.json({ error: "Incomplete booking data" }, { status: 400 });
-    }
-    if (typeof d.a !== "number" || d.a < 3 || d.a > 300) {
-      return NextResponse.json({ error: "Invalid adult count" }, { status: 400 });
     }
 
     const detail = getPackageDetail(d.ps);
     if (!detail) return NextResponse.json({ error: "Package not found" }, { status: 400 });
 
-    const MAIN_SLUGS = ["curug-bidadari", "curug-cibingbin", "desa-cisadon", "bukit-daolong", "puncak-langit"];
-    const totalCount = d.a + d.c;
-    const adultPrice = getTieredAdultPrice(detail.price, totalCount);
-    const childPrice = getTieredChildPrice(detail.price, totalCount);
-    const nasiLiwetPrice = d.nl > 0 ? 50000 : 0;
-    const pickupPrice = d.pu > 0 ? (MAIN_SLUGS.includes(d.ps) ? 300000 : 400000) : 0;
-    const totalAmount =
-      d.a * adultPrice +
-      d.c * childPrice +
-      d.nl * nasiLiwetPrice +
-      d.pu * pickupPrice;
+    const counts = { adult: d.a, child: d.c, jeep: d.j ?? 0, nasiLiwet: d.nl, pickup: d.pu };
+    const countError = validateCounts(d.ps, counts);
+    if (countError) return NextResponse.json({ error: countError }, { status: 400 });
+
+    const quote = computeQuote(d.ps, detail.price, counts);
+    const pricing = applyCoupon(quote.total, d.cp ? { discountPercent: Number(d.dp) || 0, commissionPercent: Number(d.cm) || 0 } : null);
+    if (Number(gross_amount) !== pricing.total) {
+      console.error("Midtrans webhook amount mismatch:", { order_id, gross_amount, expected: pricing.total });
+      return NextResponse.json({ error: "Amount mismatch" }, { status: 400 });
+    }
 
     const booking = await createBooking({
       packageSlug: d.ps,
@@ -86,15 +81,21 @@ export async function POST(req: NextRequest) {
       tripCode: order_id,
       startDate: d.sd,
       endDate: d.sd,
-      adultCount: d.a,
-      childCount: d.c,
-      adultPrice,
-      childPrice,
-      nasiLiwetCount: d.nl,
-      nasiLiwetPrice,
-      pickupCount: d.pu,
-      pickupPrice,
-      totalAmount,
+      adultCount: counts.adult,
+      childCount: counts.child,
+      adultPrice: quote.adultPrice,
+      childPrice: quote.childPrice,
+      jeepCount: counts.jeep,
+      jeepPrice: quote.jeepPrice,
+      nasiLiwetCount: counts.nasiLiwet,
+      nasiLiwetPrice: quote.nasiLiwetPrice,
+      pickupCount: counts.pickup,
+      pickupPrice: quote.pickupPrice,
+      subtotalAmount: pricing.subtotal,
+      discountAmount: pricing.discount,
+      totalAmount: pricing.total,
+      couponCode: d.cp ?? "",
+      commissionAmount: pricing.commission,
       firstName: d.fn,
       lastName: "",
       email: d.em,
@@ -113,7 +114,7 @@ export async function POST(req: NextRequest) {
         await sendFonnteMessage(
           waSettings.fonnteToken,
           waSettings.targetNumber,
-          buildBookingNotifMessage(booking),
+          buildBookingNotifMessage(booking, "Sudah dibayar via Midtrans."),
         );
       }
     } catch {

@@ -40,13 +40,16 @@ export function buildBookingNotifMessage(booking: {
   startDate: string;
   adultCount: number;
   childCount: number;
+  jeepCount?: number;
   nasiLiwetCount: number;
   pickupCount: number;
   totalAmount: number;
+  couponCode?: string;
+  discountAmount?: number;
   firstName: string;
   email: string;
   phone: string;
-}): string {
+}, note = "Segera konfirmasi pembayaran customer."): string {
   const formatRp = (n: number) =>
     new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
 
@@ -68,11 +71,13 @@ export function buildBookingNotifMessage(booking: {
     `📦 Paket: ${booking.packageName}`,
     `📅 Tgl Trip: ${booking.startDate}`,
     `👥 Peserta: ${peserta}`,
+    booking.jeepCount ? `🚙 Jeep: ${booking.jeepCount} unit` : "",
     tambahan ? `➕ Tambahan: ${tambahan}` : "",
+    booking.couponCode ? `🎟️ Voucher: ${booking.couponCode} (-${formatRp(booking.discountAmount ?? 0)})` : "",
     `💰 Total: ${formatRp(booking.totalAmount)}`,
     `📱 No HP: ${booking.phone || "-"}`,
     `📧 Email: ${booking.email}`,
     ``,
-    `_Segera konfirmasi pembayaran customer._`,
+    `_${note}_`,
   ].filter((line) => line !== "").join("\n");
 }

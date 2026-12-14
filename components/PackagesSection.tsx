@@ -222,7 +222,7 @@ export function PackageCard({ pkg }: { pkg: Package }) {
         <div style={{ fontSize: "12.5px", color: "#6b7280", display: "flex", alignItems: "center", gap: "6px" }}>
           <span>⏱ {pkg.duration}</span>
           <span>·</span>
-          <span>⭐ {pkg.rating}</span>
+          <span title="Rating SentulTrip di Google: 4.8 dari 8 ulasan">⭐ 4.8 Google</span>
         </div>
 
         {/* Footer */}

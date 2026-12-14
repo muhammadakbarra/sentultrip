@@ -1,23 +1,9 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
-import { Pool } from "pg";
+import { ensureOnce, getPool } from "@/lib/db";
 
 const COOKIE_NAME = "sentultrip_admin_session";
 const SESSION_AGE_SECONDS = 60 * 60 * 24 * 7;
-
-let pool: Pool | null = null;
-
-function getPool() {
-  if (!pool) {
-    if (!process.env.DB_URL) {
-      throw new Error("DB_URL belum diset");
-    }
-
-    pool = new Pool({ connectionString: process.env.DB_URL });
-  }
-
-  return pool;
-}
 
 function getSessionSecret() {
   const secret = process.env.ADMIN_SESSION_SECRET;
@@ -55,8 +41,9 @@ export function verifyPassword(password: string, storedHash: string) {
   return safeEqual(inputHash, hash);
 }
 
-export async function ensureAdminSchema() {
-  await getPool().query(`
+export function ensureAdminSchema() {
+  return ensureOnce("admin_users", async (pool) => {
+    await pool.query(`
     CREATE TABLE IF NOT EXISTS admin_users (
       id SERIAL PRIMARY KEY,
       username TEXT UNIQUE NOT NULL,
@@ -65,6 +52,7 @@ export async function ensureAdminSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  });
 }
 
 export async function upsertAdminUser(username: string, password: string) {

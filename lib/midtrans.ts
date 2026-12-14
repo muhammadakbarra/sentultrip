@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash, timingSafeEqual } from "crypto";
 
 const isProd = process.env.MIDTRANS_IS_PRODUCTION === "true";
 const SNAP_BASE = isProd
@@ -36,13 +36,19 @@ export async function createSnapToken(
   return res.json();
 }
 
+/** True hanya kalau server key diset DAN signature cocok. Tanpa key, signature bisa dipalsukan. */
 export function verifyMidtransSignature(
   orderId: string,
   statusCode: string,
   grossAmount: string,
-): string {
-  const serverKey = process.env.MIDTRANS_SERVER_KEY!;
-  return createHash("sha512")
+  receivedSignature: string,
+): boolean {
+  const serverKey = process.env.MIDTRANS_SERVER_KEY;
+  if (!serverKey || !receivedSignature) return false;
+  const expected = createHash("sha512")
     .update(`${orderId}${statusCode}${grossAmount}${serverKey}`)
     .digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(receivedSignature);
+  return a.length === b.length && timingSafeEqual(a, b);
 }

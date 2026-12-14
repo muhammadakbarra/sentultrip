@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
     try {
       const waSettings = await getWaSettings();
       if (waSettings?.autoNotify && waSettings.fonnteToken && waSettings.targetNumber) {
-        await sendFonnteMessage(waSettings.fonnteToken, waSettings.targetNumber, buildBookingNotifMessage(booking));
+        await sendFonnteMessage(waSettings.fonnteToken, waSettings.targetNumber, buildBookingNotifMessage(booking, "Sudah dibayar via DOKU."));
       }
     } catch {
       // Gagal notif WA tidak boleh batalkan proses

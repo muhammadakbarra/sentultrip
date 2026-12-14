@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     metadataBase: new URL('https://sentultrip.id'),
     title: 'SentulTrip — Wisata Trekking & Offroad di Sentul Bogor',
     description:
-        'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor. Guide lokal berpengalaman, harga transparan mulai Rp 150.000. Buka setiap hari.',
+        'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor. Guide lokal berpengalaman, harga transparan mulai Rp 130.000. Buka setiap hari.',
     keywords: [
         'wisata sentul',
         'trekking sentul bogor',
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     openGraph: {
         title: 'SentulTrip — Wisata Trekking & Offroad di Sentul Bogor',
         description:
-            'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor. Guide lokal berpengalaman, harga transparan mulai Rp 150.000.',
+            'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor. Guide lokal berpengalaman, harga transparan mulai Rp 130.000.',
         url: 'https://sentultrip.id',
         siteName: 'SentulTrip',
         locale: 'id_ID',
@@ -53,7 +53,7 @@ export const metadata: Metadata = {
         card: 'summary_large_image',
         title: 'SentulTrip — Wisata Trekking & Offroad di Sentul Bogor',
         description:
-            'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor. Guide lokal berpengalaman, harga transparan mulai Rp 150.000.',
+            'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor. Guide lokal berpengalaman, harga transparan mulai Rp 130.000.',
         images: ['/og-image.png'],
     },
     alternates: {
@@ -84,6 +84,11 @@ const jsonLd = {
     description:
         'Paket wisata trekking curug, offroad jeep, dan corporate outing di Sentul Bogor',
     url: 'https://sentultrip.id',
+    logo: 'https://sentultrip.id/logo-sentuiltrip.webp',
+    image: [
+        'https://sentultrip.id/logo-sentuiltrip.webp',
+        'https://sentultrip.id/og-image.png',
+    ],
     telephone: '+62 857-7577-7430',
     address: {
         '@type': 'PostalAddress',
@@ -113,7 +118,7 @@ const jsonLd = {
         opens: '06:00',
         closes: '18:00',
     },
-    priceRange: 'Rp 150.000 - Rp 1.500.000',
+    priceRange: 'Rp 130.000 - Rp 1.500.000',
     aggregateRating: {
         '@type': 'AggregateRating',
         ratingValue: '4.8',

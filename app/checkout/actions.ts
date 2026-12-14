@@ -5,149 +5,188 @@ import { createBooking, createTripCode } from "@/lib/bookings";
 import { getPackageDetail } from "@/data/packageDetails";
 import { getWaSettings } from "@/lib/wa-settings";
 import { sendFonnteMessage, buildBookingNotifMessage } from "@/lib/fonnte";
-import { getTieredAdultPrice, getTieredChildPrice } from "@/lib/pricing";
-import { waLink } from "@/lib/whatsapp";
+import { applyCoupon, computeQuote, minBookingDate, validateCounts, wibDate } from "@/lib/pricing";
+import { getActiveCoupon, normalizeCouponCode } from "@/lib/coupons";
 import { createSnapToken } from "@/lib/midtrans";
 import { createDokuPayment } from "@/lib/doku";
 
 type CheckoutState = { error?: string };
-export type FinalizeState = { error?: string; waUrl?: string; bookingCode?: string };
+export type CouponCheck = { ok: boolean; code?: string; discountPercent?: number; error?: string };
 export type MidtransState = { error?: string; snapToken?: string; orderId?: string };
 export type DokuState = { error?: string; paymentUrl?: string; invoiceNumber?: string };
-
-function required(formData: FormData, key: string) {
-  const value = String(formData.get(key) || "").trim();
-  if (!value) throw new Error("Mohon lengkapi semua billing detail.");
-  return value;
-}
-
-function addDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setDate(next.getDate() + days);
-  return next;
-}
-
-function toDateOnly(date: Date) {
-  return date.toISOString().slice(0, 10);
-}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function validateBookingForm(formData: FormData) {
-  const packageSlug = required(formData, "packageSlug");
-  const startDate = required(formData, "startDate");
-  const adultCount = Number(formData.get("adultCount") || 0);
-  const childCount = Number(formData.get("childCount") || 0);
-  const acceptedTerms = formData.get("acceptedTerms") === "on";
+function text(formData: FormData, key: string, maxLength: number, label: string) {
+  const value = String(formData.get(key) || "").trim();
+  if (!value) throw new Error("Mohon lengkapi semua data pemesan.");
+  if (value.length > maxLength) throw new Error(`${label} terlalu panjang.`);
+  return value;
+}
 
+/** Angka bulat ≥ 0. String kosong → 0. Selain itu (desimal, huruf, negatif) ditolak. */
+function count(formData: FormData, key: string) {
+  const raw = String(formData.get(key) ?? "").trim();
+  if (raw === "") return 0;
+  if (!/^\d{1,4}$/.test(raw)) throw new Error("Jumlah peserta atau tambahan tidak valid.");
+  return Number(raw);
+}
+
+async function validateBookingForm(formData: FormData) {
+  const packageSlug = text(formData, "packageSlug", 100, "Paket");
   const detail = getPackageDetail(packageSlug);
   if (!detail) throw new Error("Paket tidak ditemukan.");
 
-  if (!DATE_RE.test(startDate)) throw new Error("Format tanggal tidak valid.");
-  const minDate = toDateOnly(addDays(new Date(), 1));
-  if (startDate < minDate) throw new Error("Tanggal booking minimal besok.");
-  if (adultCount < 3) throw new Error("Minimum pemesanan adult adalah 3 orang.");
-  if (adultCount > 300) throw new Error("Jumlah peserta dewasa maksimal 300 orang.");
-  if (childCount < 0 || childCount > 300) throw new Error("Jumlah anak tidak valid.");
-  if (childCount > 0 && adultCount < 1) throw new Error("Pemesanan child harus memiliki minimal 1 adult.");
-  if (!acceptedTerms) throw new Error("Mohon setujui syarat, ketentuan, dan privacy policy.");
+  const startDate = text(formData, "startDate", 10, "Tanggal");
+  if (!DATE_RE.test(startDate) || Number.isNaN(Date.parse(startDate))) throw new Error("Format tanggal tidak valid.");
+  if (startDate < minBookingDate()) throw new Error("Tanggal trip paling cepat besok.");
+  if (startDate > wibDate(730)) throw new Error("Tanggal trip maksimal 2 tahun ke depan.");
 
-  const phoneRaw = required(formData, "phone");
-  const phoneDigits = phoneRaw.replace(/\D/g, "");
-  if (phoneDigits.length < 10 || phoneDigits.length > 12) {
-    throw new Error("Nomor HP harus terdiri dari 10–12 digit.");
-  }
+  const counts = {
+    adult: count(formData, "adultCount"),
+    child: count(formData, "childCount"),
+    jeep: count(formData, "jeepCount"),
+    nasiLiwet: count(formData, "nasiLiwetCount"),
+    pickup: count(formData, "pickupCount"),
+  };
+  const countError = validateCounts(packageSlug, counts);
+  if (countError) throw new Error(countError);
 
-  const nasiLiwetCount = Number(formData.get("nasiLiwetCount") || 0);
-  const pickupCount = Number(formData.get("pickupCount") || 0);
-  if (nasiLiwetCount < 0 || nasiLiwetCount > 500) throw new Error("Jumlah nasi liwet tidak valid.");
-  if (pickupCount < 0 || pickupCount > 30) throw new Error("Jumlah mobil pickup tidak valid.");
-
-  const fullName = required(formData, "fullName");
-  if (fullName.length > 100) throw new Error("Nama terlalu panjang.");
-  const email = required(formData, "email");
+  const fullName = text(formData, "fullName", 100, "Nama");
+  const email = text(formData, "email", 254, "Email");
   if (!EMAIL_RE.test(email)) throw new Error("Format email tidak valid.");
-  const city = required(formData, "city");
-  if (city.length > 100) throw new Error("Nama kota terlalu panjang.");
+  const phone = text(formData, "phone", 20, "Nomor HP");
+  const phoneDigits = phone.replace(/\D/g, "");
+  if (phoneDigits.length < 10 || phoneDigits.length > 13) throw new Error("Nomor HP harus terdiri dari 10–13 digit.");
+  const city = text(formData, "city", 100, "Kota");
 
-  const MAIN_SLUGS = ["curug-bidadari", "curug-cibingbin", "desa-cisadon", "bukit-daolong", "puncak-langit"];
-  const totalCount = adultCount + childCount;
-  const adultPrice = getTieredAdultPrice(detail.price, totalCount);
-  const childPrice = getTieredChildPrice(detail.price, totalCount);
-  const nasiLiwetPrice = nasiLiwetCount > 0 ? 50000 : 0;
-  const pickupPrice = pickupCount > 0
-    ? (MAIN_SLUGS.includes(packageSlug) ? 300000 : 400000)
-    : 0;
-  const totalAmount =
-    adultCount * adultPrice +
-    childCount * childPrice +
-    nasiLiwetCount * nasiLiwetPrice +
-    pickupCount * pickupPrice;
+  if (formData.get("acceptedTerms") !== "on") throw new Error("Mohon setujui syarat & ketentuan dan kebijakan privasi.");
 
+  const quote = computeQuote(packageSlug, detail.price, counts);
+
+  // Voucher opsional. Kalau diisi tapi tidak berlaku → tolak, jangan diam-diam diabaikan.
+  const couponCode = normalizeCouponCode(formData.get("couponCode"));
+  const coupon = couponCode ? await getActiveCoupon(couponCode) : null;
+  if (couponCode && !coupon) throw new Error(`Kode voucher "${couponCode}" tidak valid atau sudah tidak berlaku.`);
+  const pricing = applyCoupon(quote.total, coupon);
+
+  return { packageSlug, detail, startDate, counts, fullName, email, phone: phoneDigits, city, quote, coupon, pricing };
+}
+
+type ValidBooking = Awaited<ReturnType<typeof validateBookingForm>>;
+
+function bookingRow(b: ValidBooking, tripCode: string, paymentMethod: string) {
   return {
-    packageSlug, startDate, adultCount, childCount, nasiLiwetCount, pickupCount,
-    fullName, email, phoneRaw, city, detail,
-    adultPrice, childPrice, nasiLiwetPrice, pickupPrice, totalAmount,
+    packageSlug: b.packageSlug,
+    packageName: b.detail.name,
+    tripCode,
+    startDate: b.startDate,
+    endDate: b.startDate,
+    adultCount: b.counts.adult,
+    childCount: b.counts.child,
+    adultPrice: b.quote.adultPrice,
+    childPrice: b.quote.childPrice,
+    jeepCount: b.counts.jeep,
+    jeepPrice: b.quote.jeepPrice,
+    nasiLiwetCount: b.counts.nasiLiwet,
+    nasiLiwetPrice: b.quote.nasiLiwetPrice,
+    pickupCount: b.counts.pickup,
+    pickupPrice: b.quote.pickupPrice,
+    subtotalAmount: b.pricing.subtotal,
+    discountAmount: b.pricing.discount,
+    totalAmount: b.pricing.total,
+    couponCode: b.coupon?.code ?? "",
+    commissionAmount: b.pricing.commission,
+    firstName: b.fullName,
+    lastName: "",
+    email: b.email,
+    phone: b.phone,
+    address: "",
+    city: b.city,
+    country: "Indonesia",
+    paymentMethod,
   };
 }
 
-// Bank transfer: validate only, redirect to pending payment page
-export async function confirmBookingAction(_state: CheckoutState, formData: FormData): Promise<CheckoutState> {
-  let pendingUrl = "";
-
-  try {
-    const { packageSlug, startDate, adultCount, childCount, nasiLiwetCount, pickupCount, fullName, email, phoneRaw, city } =
-      validateBookingForm(formData);
-
-    const query = new URLSearchParams({
-      pending: "1",
-      package: packageSlug,
-      startDate,
-      adult: String(adultCount),
-      child: String(childCount),
-      nasiLiwet: String(nasiLiwetCount),
-      pickup: String(pickupCount),
-      fullName,
-      phone: phoneRaw,
-      email,
-      city,
-    });
-    pendingUrl = `/checkout?${query.toString()}`;
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "Gagal memproses." };
+function lineItems(b: ValidBooking) {
+  // Dengan voucher, kirim satu baris total supaya jumlah item = gross amount (gateway tidak semua terima harga negatif).
+  if (b.pricing.discount > 0) {
+    return [{ id: "ORDER", name: `${b.detail.name} (voucher ${b.coupon!.code})`.slice(0, 50), price: b.pricing.total, quantity: 1 }];
   }
-
-  redirect(pendingUrl);
+  return b.quote.lines.map((line) => ({
+    id: line.key.toUpperCase(),
+    name: line.key === "adult" || line.key === "child" || line.key === "jeep" ? `${line.label} – ${b.detail.name}` : line.label,
+    price: line.unitPrice,
+    quantity: line.quantity,
+  }));
 }
 
-// Midtrans: validate, create Snap transaction, return token to client
-export async function createMidtransAction(_state: MidtransState, formData: FormData): Promise<MidtransState> {
+async function notifyAdmin(booking: Parameters<typeof buildBookingNotifMessage>[0], note: string) {
   try {
-    const { packageSlug, startDate, adultCount, childCount, nasiLiwetCount, pickupCount, fullName, email, phoneRaw, city, detail, adultPrice, childPrice, nasiLiwetPrice, pickupPrice, totalAmount } =
-      validateBookingForm(formData);
+    const waSettings = await getWaSettings();
+    if (waSettings?.autoNotify && waSettings.fonnteToken && waSettings.targetNumber) {
+      await sendFonnteMessage(waSettings.fonnteToken, waSettings.targetNumber, buildBookingNotifMessage(booking, note));
+    }
+  } catch {
+    // Gagal notif WA tidak boleh membatalkan booking
+  }
+}
 
-    const orderId = `MT-${packageSlug.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+// Cek kode voucher dari form checkout (untuk preview diskon). Validasi final tetap di validateBookingForm.
+export async function checkCouponAction(rawCode: string): Promise<CouponCheck> {
+  const code = normalizeCouponCode(rawCode);
+  if (!code) return { ok: false, error: "Masukkan kode voucher." };
+  try {
+    const coupon = await getActiveCoupon(code);
+    if (!coupon) return { ok: false, error: "Kode voucher tidak valid atau sudah tidak berlaku." };
+    return { ok: true, code: coupon.code, discountPercent: coupon.discountPercent };
+  } catch {
+    return { ok: false, error: "Gagal memeriksa voucher. Coba lagi." };
+  }
+}
 
-    const itemDetails = [
-      { id: "ADULT", price: adultPrice, quantity: adultCount, name: `Dewasa – ${detail.name}` },
-      ...(childCount > 0 ? [{ id: "CHILD", price: childPrice, quantity: childCount, name: `Anak – ${detail.name}` }] : []),
-      ...(nasiLiwetCount > 0 ? [{ id: "NASI_LIWET", price: 50000, quantity: nasiLiwetCount, name: "Nasi Liwet Komplit" }] : []),
-      ...(pickupCount > 0 ? [{ id: "PICKUP", price: pickupPrice, quantity: pickupCount, name: "Mobil Pick-up (PP)" }] : []),
-    ];
+// Transfer bank: simpan booking (pending) saat itu juga, lalu arahkan ke halaman instruksi pembayaran.
+// Data pribadi tidak pernah masuk ke URL — halaman berikutnya hanya membawa kode booking acak.
+export async function confirmBookingAction(_state: CheckoutState, formData: FormData): Promise<CheckoutState> {
+  let bookingCode = "";
 
-    // Store booking data in custom_field1 for webhook to use later
+  try {
+    const valid = await validateBookingForm(formData);
+    const booking = await createBooking(bookingRow(valid, createTripCode(valid.packageSlug), "bank_transfer"));
+    bookingCode = booking.bookingCode;
+    await notifyAdmin(booking, "Menunggu transfer dari customer.");
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Gagal memproses pesanan." };
+  }
+
+  redirect(`/checkout?order=${bookingCode}`);
+}
+
+// Payment gateway belum diverifikasi merchant → dimatikan di server, bukan hanya disembunyikan di UI.
+// Aktifkan dengan DOKU_ENABLED=true / MIDTRANS_ENABLED=true setelah siap.
+const GATEWAY_OFF = "Metode pembayaran ini belum tersedia. Silakan pilih Transfer Bank.";
+
+export async function createMidtransAction(_state: MidtransState, formData: FormData): Promise<MidtransState> {
+  if (process.env.MIDTRANS_ENABLED !== "true") return { error: GATEWAY_OFF };
+
+  try {
+    const valid = await validateBookingForm(formData);
+    const orderId = `MT-${valid.packageSlug.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+
+    // Data booking dititipkan di custom_field1 untuk dipakai webhook
     const bookingPayload = JSON.stringify({
-      ps: packageSlug, sd: startDate,
-      a: adultCount, c: childCount, nl: nasiLiwetCount, pu: pickupCount,
-      fn: fullName, ph: phoneRaw, em: email, ci: city,
+      ps: valid.packageSlug, sd: valid.startDate,
+      a: valid.counts.adult, c: valid.counts.child, j: valid.counts.jeep, nl: valid.counts.nasiLiwet, pu: valid.counts.pickup,
+      fn: valid.fullName, ph: valid.phone, em: valid.email, ci: valid.city,
+      cp: valid.coupon?.code ?? "", dp: valid.coupon?.discountPercent ?? 0, cm: valid.coupon?.commissionPercent ?? 0,
     });
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://sentultrip.id";
     const result = await createSnapToken({
-      transaction_details: { order_id: orderId, gross_amount: totalAmount },
-      customer_details: { first_name: fullName, email, phone: phoneRaw },
-      item_details: itemDetails,
+      transaction_details: { order_id: orderId, gross_amount: valid.pricing.total },
+      customer_details: { first_name: valid.fullName, email: valid.email, phone: valid.phone },
+      item_details: lineItems(valid),
       custom_field1: bookingPayload,
       callbacks: { finish: `${appUrl}/checkout/midtrans-finish` },
     });
@@ -158,54 +197,22 @@ export async function createMidtransAction(_state: MidtransState, formData: Form
   }
 }
 
-// DOKU: validate, create booking as pending, create DOKU Checkout payment, return payment URL to client.
-// Unlike Midtrans (DB write deferred to webhook via custom_field1), DOKU has no generic passthrough
-// field, so the booking row is created up front and the webhook only looks it up + confirms it.
+// DOKU tidak punya field titipan, jadi booking dibuat di depan (pending) dan webhook hanya mengonfirmasi.
 export async function createDokuAction(_state: DokuState, formData: FormData): Promise<DokuState> {
+  if (process.env.DOKU_ENABLED !== "true") return { error: GATEWAY_OFF };
+
   try {
-    const { packageSlug, startDate, adultCount, childCount, nasiLiwetCount, pickupCount, fullName, email, phoneRaw, city, detail, adultPrice, childPrice, nasiLiwetPrice, pickupPrice, totalAmount } =
-      validateBookingForm(formData);
+    const valid = await validateBookingForm(formData);
+    const invoiceNumber = `DOKU-${valid.packageSlug.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
 
-    const invoiceNumber = `DOKU-${packageSlug.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
-
-    await createBooking({
-      packageSlug,
-      packageName: detail.name,
-      tripCode: invoiceNumber,
-      startDate,
-      endDate: startDate,
-      adultCount,
-      childCount,
-      adultPrice,
-      childPrice,
-      nasiLiwetCount,
-      nasiLiwetPrice,
-      pickupCount,
-      pickupPrice,
-      totalAmount,
-      firstName: fullName,
-      lastName: "",
-      email,
-      phone: phoneRaw,
-      address: "",
-      city,
-      country: "Indonesia",
-      paymentMethod: "doku",
-    });
-
-    const lineItems = [
-      { name: `Dewasa – ${detail.name}`, price: adultPrice, quantity: adultCount },
-      ...(childCount > 0 ? [{ name: `Anak – ${detail.name}`, price: childPrice, quantity: childCount }] : []),
-      ...(nasiLiwetCount > 0 ? [{ name: "Nasi Liwet Komplit", price: nasiLiwetPrice, quantity: nasiLiwetCount }] : []),
-      ...(pickupCount > 0 ? [{ name: "Mobil Pick-up (PP)", price: pickupPrice, quantity: pickupCount }] : []),
-    ];
+    await createBooking(bookingRow(valid, invoiceNumber, "doku"));
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://sentultrip.id";
     const result = await createDokuPayment({
       invoiceNumber,
-      amount: totalAmount,
-      lineItems,
-      customer: { name: fullName, email, phone: phoneRaw, country: "ID" },
+      amount: valid.pricing.total,
+      lineItems: lineItems(valid).map(({ name, price, quantity }) => ({ name, price, quantity })),
+      customer: { name: valid.fullName, email: valid.email, phone: valid.phone, country: "ID" },
       callbackUrl: `${appUrl}/checkout/doku-finish?inv=${encodeURIComponent(invoiceNumber)}`,
       callbackUrlCancel: `${appUrl}/checkout/doku-finish?inv=${encodeURIComponent(invoiceNumber)}&cancelled=1`,
     });
@@ -213,79 +220,5 @@ export async function createDokuAction(_state: DokuState, formData: FormData): P
     return { paymentUrl: result.paymentUrl, invoiceNumber };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Gagal membuat transaksi." };
-  }
-}
-
-// Bank transfer step 2: save to DB + send Fonnte, return WA URL for client to open
-export async function finalizeBookingAction(_state: FinalizeState, formData: FormData): Promise<FinalizeState> {
-  try {
-    const packageSlug = required(formData, "packageSlug");
-    const startDate = required(formData, "startDate");
-    const adultCount = Number(formData.get("adultCount") || 0);
-    const childCount = Number(formData.get("childCount") || 0);
-    const nasiLiwetCount = Number(formData.get("nasiLiwetCount") || 0);
-    const pickupCount = Number(formData.get("pickupCount") || 0);
-    const fullName = required(formData, "fullName");
-    const phone = required(formData, "phone");
-    const email = required(formData, "email");
-    const city = required(formData, "city");
-
-    if (!EMAIL_RE.test(email)) throw new Error("Format email tidak valid.");
-    const detail = getPackageDetail(packageSlug);
-    if (!detail) throw new Error("Paket tidak ditemukan.");
-    if (adultCount < 3) throw new Error("Minimum pemesanan adult adalah 3 orang.");
-    if (adultCount > 300) throw new Error("Jumlah peserta tidak valid.");
-
-    const MAIN_SLUGS = ["curug-bidadari", "curug-cibingbin", "desa-cisadon", "bukit-daolong", "puncak-langit"];
-    const totalCount = adultCount + childCount;
-    const adultPrice = getTieredAdultPrice(detail.price, totalCount);
-    const childPrice = getTieredChildPrice(detail.price, totalCount);
-    const nasiLiwetPrice = nasiLiwetCount > 0 ? 50000 : 0;
-    const pickupPrice = pickupCount > 0 ? (MAIN_SLUGS.includes(packageSlug) ? 300000 : 400000) : 0;
-    const totalAmount =
-      adultCount * adultPrice +
-      childCount * childPrice +
-      nasiLiwetCount * nasiLiwetPrice +
-      pickupCount * pickupPrice;
-
-    const booking = await createBooking({
-      packageSlug,
-      packageName: detail.name,
-      tripCode: createTripCode(packageSlug),
-      startDate,
-      endDate: startDate,
-      adultCount,
-      childCount,
-      adultPrice,
-      childPrice,
-      nasiLiwetCount,
-      nasiLiwetPrice,
-      pickupCount,
-      pickupPrice,
-      totalAmount,
-      firstName: fullName,
-      lastName: "",
-      email,
-      phone,
-      address: "",
-      city,
-      country: "Indonesia",
-      paymentMethod: "bank_transfer",
-    });
-
-    try {
-      const waSettings = await getWaSettings();
-      if (waSettings?.autoNotify && waSettings.fonnteToken && waSettings.targetNumber) {
-        const message = buildBookingNotifMessage(booking);
-        await sendFonnteMessage(waSettings.fonnteToken, waSettings.targetNumber, message);
-      }
-    } catch {
-      // Gagal notif WA tidak boleh batalkan booking
-    }
-
-    const waMessage = `Halo, saya ${fullName} ingin konfirmasi pembayaran untuk kode pemesanan ${booking.bookingCode}. Terlampir bukti pembayaran saya.`;
-    return { waUrl: waLink(waMessage), bookingCode: booking.bookingCode };
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "Gagal membuat booking." };
   }
 }

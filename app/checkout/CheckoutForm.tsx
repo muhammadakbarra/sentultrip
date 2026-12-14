@@ -1,8 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { confirmBookingAction, createMidtransAction, createDokuAction } from "./actions";
+import { checkCouponAction, confirmBookingAction, createMidtransAction, createDokuAction } from "./actions";
+import { formatRupiah } from "@/lib/pricing";
 
 declare global {
   interface Window {
@@ -26,15 +28,43 @@ type CheckoutFormProps = {
   startDate: string;
   adultCount: number;
   childCount: number;
+  jeepCount: number;
   nasiLiwetCount: number;
   pickupCount: number;
+  subtotal: number;
 };
 
 function isValidEmail(v: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 }
 
-export default function CheckoutForm({ packageSlug, startDate, adultCount, childCount, nasiLiwetCount, pickupCount }: CheckoutFormProps) {
+export default function CheckoutForm({ packageSlug, startDate, adultCount, childCount, jeepCount, nasiLiwetCount, pickupCount, subtotal }: CheckoutFormProps) {
+  const [couponInput, setCouponInput] = useState("");
+  const [coupon, setCoupon] = useState<{ code: string; discountPercent: number } | null>(null);
+  const [couponError, setCouponError] = useState("");
+  const [checkingCoupon, startCouponCheck] = useTransition();
+  const discount = coupon ? Math.round((subtotal * coupon.discountPercent) / 100) : 0;
+
+  function applyCouponCode() {
+    setCouponError("");
+    startCouponCheck(async () => {
+      const result = await checkCouponAction(couponInput);
+      if (result.ok && result.code) {
+        setCoupon({ code: result.code, discountPercent: result.discountPercent ?? 0 });
+        setCouponInput(result.code);
+      } else {
+        setCoupon(null);
+        setCouponError(result.error ?? "Kode voucher tidak valid.");
+      }
+    });
+  }
+
+  function removeCoupon() {
+    setCoupon(null);
+    setCouponInput("");
+    setCouponError("");
+  }
+
   const router = useRouter();
   const [bankState, bankAction, bankPending] = useActionState(confirmBookingAction, {});
   const [midtransState, midtransAction, midtransPending] = useActionState(createMidtransAction, {});
@@ -144,6 +174,7 @@ export default function CheckoutForm({ packageSlug, startDate, adultCount, child
       <input type="hidden" name="startDate" value={startDate} />
       <input type="hidden" name="adultCount" value={adultCount} />
       <input type="hidden" name="childCount" value={childCount} />
+      <input type="hidden" name="jeepCount" value={jeepCount} />
       <input type="hidden" name="nasiLiwetCount" value={nasiLiwetCount} />
       <input type="hidden" name="pickupCount" value={pickupCount} />
 
@@ -164,7 +195,7 @@ export default function CheckoutForm({ packageSlug, startDate, adultCount, child
               placeholder="08xxxxxxxxxx"
               required
               minLength={10}
-              maxLength={12}
+              maxLength={13}
               inputMode="numeric"
               pattern="[0-9]*"
               autoComplete="tel"
@@ -199,6 +230,49 @@ export default function CheckoutForm({ packageSlug, startDate, adultCount, child
           Kota
           <input name="city" type="text" required autoComplete="address-level2" placeholder="Contoh: Jakarta, Bogor, Bekasi…" />
         </label>
+      </section>
+
+      <section className="checkout-card">
+        <h2>Kode Voucher</h2>
+        {/* Hanya kode yang sudah dicek yang ikut terkirim; server tetap memvalidasi ulang. */}
+        <input type="hidden" name="couponCode" value={coupon?.code ?? ""} />
+        {coupon ? (
+          <div className="coupon-applied">
+            <span>
+              <strong>{coupon.code}</strong> terpasang · hemat {coupon.discountPercent}% ({formatRupiah(discount)})
+            </span>
+            <button type="button" onClick={removeCoupon}>Hapus</button>
+          </div>
+        ) : (
+          <div className="coupon-row">
+            <input
+              aria-label="Kode voucher"
+              placeholder="Punya kode voucher? Masukkan di sini"
+              value={couponInput}
+              autoCapitalize="characters"
+              onChange={(e) => { setCouponInput(e.target.value.toUpperCase()); setCouponError(""); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (couponInput.trim()) applyCouponCode();
+                }
+              }}
+            />
+            <button type="button" onClick={applyCouponCode} disabled={!couponInput.trim() || checkingCoupon}>
+              {checkingCoupon ? "Mengecek…" : "Pakai"}
+            </button>
+          </div>
+        )}
+        {couponError ? <p className="coupon-error" role="alert">{couponError}</p> : null}
+        <div className="coupon-total">
+          {discount > 0 && (
+            <div><span>Subtotal</span><span>{formatRupiah(subtotal)}</span></div>
+          )}
+          {discount > 0 && (
+            <div className="coupon-discount"><span>Diskon voucher {coupon!.code}</span><span>−{formatRupiah(discount)}</span></div>
+          )}
+          <div className="coupon-grand"><span>Total bayar</span><strong>{formatRupiah(subtotal - discount)}</strong></div>
+        </div>
       </section>
 
       <section className="checkout-card">
@@ -258,8 +332,9 @@ export default function CheckoutForm({ packageSlug, startDate, adultCount, child
       <label className="terms-check">
         <input type="checkbox" name="acceptedTerms" required />
         <span>
-          Saya mengonfirmasi bahwa saya telah membaca dan menyetujui syarat dan ketentuan kami,
-          syarat & ketentuan dan kebijakan privasi.
+          Saya telah membaca dan menyetujui{" "}
+          <Link href="/syarat-ketentuan" target="_blank">Syarat &amp; Ketentuan</Link> serta{" "}
+          <Link href="/kebijakan-privasi" target="_blank">Kebijakan Privasi</Link> SentulTrip.
         </span>
       </label>
 

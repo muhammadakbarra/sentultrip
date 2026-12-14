@@ -10,7 +10,7 @@ const faqs = [
   },
   {
     q: "Berapa jumlah minimal peserta untuk booking?",
-    a: "Untuk trekking, minimal 2 orang per booking. Untuk offroad jeep, 1 jeep kapasitas 4-5 orang. Paket corporate dan outbound bisa untuk grup 10 hingga ratusan peserta.",
+    a: "Untuk paket trekking (harga per orang), minimal 3 orang dewasa per booking. Untuk offroad jeep, harga dihitung per jeep dengan kapasitas maksimal 4 orang per jeep. Paket corporate dan outbound bisa untuk grup 10 hingga ratusan peserta.",
   },
   {
     q: "Apa saja yang sudah termasuk dalam harga paket?",
@@ -18,7 +18,7 @@ const faqs = [
   },
   {
     q: "Bagaimana cara booking dan pembayaran?",
-    a: "Booking via WhatsApp — konfirmasi jadwal, lalu transfer DP 50% untuk mengunci tanggal. Pelunasan dilakukan H-1 atau di lokasi. Kami tidak menggunakan platform booking pihak ketiga.",
+    a: "Booking bisa langsung online lewat tombol \"Cek Ketersediaan\" di halaman paket, atau via WhatsApp. Pemesanan paling lambat H-1 (untuk tanggal besok). Pembayaran dilakukan lunas via transfer bank saat booking, lalu admin kami mengonfirmasi pesanan secara manual via WhatsApp.",
   },
   {
     q: "Apakah bisa custom rute atau jadwal?",
@@ -121,6 +121,7 @@ export default function FaqSection() {
                     textAlign: "left",
                   }}
                   aria-expanded={isOpen}
+                  aria-controls={`faq-answer-${i}`}
                 >
                   <span
                     style={{
@@ -135,19 +136,19 @@ export default function FaqSection() {
                   <ChevronIcon open={isOpen} />
                 </button>
 
-                {isOpen && (
-                  <p
-                    style={{
-                      fontSize: "14px",
-                      color: "#555555",
-                      lineHeight: 1.75,
-                      paddingBottom: "18px",
-                      maxWidth: "640px",
-                    }}
-                  >
-                    {faq.a}
-                  </p>
-                )}
+                <p
+                  id={`faq-answer-${i}`}
+                  hidden={!isOpen}
+                  style={{
+                    fontSize: "14px",
+                    color: "#555555",
+                    lineHeight: 1.75,
+                    paddingBottom: "18px",
+                    maxWidth: "640px",
+                  }}
+                >
+                  {faq.a}
+                </p>
               </div>
             );
           })}
